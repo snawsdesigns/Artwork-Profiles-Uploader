@@ -1,6 +1,6 @@
 # Artwork Profiles Uploader
 
-A small Chrome extension (and a no-extension console variant) that publishes GIF/PNG/JPG images as Steam Workshop items, for use in the profile Workshop Showcase.
+A small Chrome extension (and a no-extension console variant) that publishes GIF, PNG and JPG art to Steam profile showcases: Workshop, Screenshot, Guide and long Artwork.
 
 > **Unofficial.** Not affiliated with or endorsed by Valve. It speaks Steam's internal client protocol from a browser page. Valve can block this route or act against accounts that use it. Use at your own risk.
 
