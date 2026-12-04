@@ -8,7 +8,7 @@
 
   document.getElementById('artwork-profiles-uploader')?.remove();
   const frame = Object.assign(document.createElement('iframe'), { id: 'artwork-profiles-uploader', title: 'Artwork Profiles Uploader', src: PANEL_URL });
-  frame.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;width:420px;height:min(760px,calc(100vh - 32px));border:1px solid rgba(102,192,244,.7);border-radius:8px;background:#17212e;box-shadow:0 0 16px rgba(102,192,244,.35),0 0 56px rgba(40,140,230,.25),0 12px 32px rgba(5,10,16,.6);color-scheme:normal';
+  frame.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;width:420px;height:min(760px,calc(100vh - 32px));border:2px solid rgba(102,192,244,.7);border-radius:8px;background:#17212e;box-shadow:0 0 16px rgba(102,192,244,.35),0 0 56px rgba(40,140,230,.25),0 12px 32px rgba(5,10,16,.6);color-scheme:normal';
   document.body.append(frame);
 
   addEventListener('message', event => {
