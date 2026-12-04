@@ -72,7 +72,7 @@ Uploads images that the user chooses to the user's own Steam profile showcases (
 **Host permission justification:**
 
 ```
-Content scripts run only on Steam Chat (steamcommunity.com/chat/) and on Steam's artwork upload page (steamcommunity.com/sharedfiles/edititem/767/3). On Steam Chat they show the uploader panel and send the upload requests through the Steam connection the page already has. On the artwork page they set the hidden image size fields of Steam's own form.
+Content scripts run only on Steam Chat (steamcommunity.com/chat/) and on Steam's artwork upload page (steamcommunity.com/sharedfiles/edititem/767/3). On Steam Chat they show the uploader panel and send the upload requests through the Steam connection the page already has. On the artwork page they set the hidden image size fields of Steam's own form and change the last byte of the GIF or PNG the user chooses there; Steam's own form then sends it when the user presses Save.
 
 The host permissions for *.storage.googleapis.com, *.amazonaws.com and *.blob.core.windows.net are needed to send the chosen image to the Steam Cloud storage address that Steam returns for each file. Steam picks one of these storage providers per upload, so all three are needed. The extension checks that the address has the form of a Steam Cloud storage name (steamcloud-...) and refuses any other address.
 ```
