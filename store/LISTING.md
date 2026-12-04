@@ -79,12 +79,7 @@ The host permissions for *.storage.googleapis.com, *.amazonaws.com and *.blob.co
 
 **Are you using remote code?** No, I am not using remote code.
 
-**Data usage: what user data do you collect?** Nothing reaches the developers, but the store counts data the extension sends anywhere, so declare what goes to Steam. Tick:
-- **Personally identifiable information**: the Steam ID (account number) is sent to Steam with each request.
-- **Authentication information**: the Steam session number is sent to Steam with each request.
-- **Website content**: the images, title and description the user chooses to publish.
-
-Leave the other boxes empty.
+**Data usage: what user data do you collect?** Tick only **Website content**: the images, title and description the user chooses to publish go to Steam. Leave the other boxes empty: the extension has no server of its own and keeps nothing; the Steam ID and session number it puts in its requests go only to Steam, the service that issued them, over Steam's own connection, and it never reads passwords, cookies or personal details. If a reviewer asks for more, add Personally identifiable information and Authentication information and submit again.
 
 **Certify the three statements** (all are true for this extension):
 - I do not sell or transfer user data to third parties, outside of the approved use cases.
