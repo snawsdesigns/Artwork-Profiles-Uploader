@@ -114,6 +114,8 @@ function installFakeSteam() {
   check('storage got three files ending in 21, right type', received.length === 3 && received.every(r => r.body.length === GIF.length && r.body.at(-1) === 0x21 && r.type === 'image/gif'), received.map(r => r.host).join(' '));
   check('the cookie for the storage host was not sent, and no referrer', received.some(r => r.host.endsWith('.storage.googleapis.com')) && received.every(r => !r.cookie && !r.referer));
   check('per file: begin, commit, publish and nothing else', JSON.stringify(await page.evaluate(() => fake.sent.slice(0, 3))) === '["Cloud.BeginHTTPUpload#1","Cloud.CommitHTTPUpload#1",7311]' && (await page.evaluate(() => fake.sent.length)) === 9);
+  const fit = await page.evaluate(() => document.getElementById('artwork-profiles-uploader').offsetHeight) - (await ui.locator('section').evaluate(e => e.offsetHeight));
+  check('the frame is no taller than the panel, so no empty space below', fit <= 6, 'difference ' + fit);
   check('controls are usable again afterwards', await ui.locator('button', { hasText: 'Upload' }).isEnabled());
 
   // --- what a hostile script in the Steam page can and cannot do ---
