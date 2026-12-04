@@ -357,7 +357,11 @@
     .swu pre:empty::before { content: "Progress and the links to the published items appear here."; font-family: "Segoe UI", system-ui, sans-serif; }
     .swu a { color: var(--action); text-underline-offset: 3px; }
     .swu a:hover { color: var(--action-up); }
-    .swu footer { display: flex; flex-direction: column; gap: 4px; }
+    .swu footer { display: flex; flex-direction: column; gap: 6px; }
+    .swu footer .button { display: block; margin-bottom: 6px; padding: 9px 12px; text-align: center; text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); transition: border-color .15s, background .15s; }
+    .swu footer .button:hover { color: var(--ink); background: var(--field); border-color: var(--action); }
+    .swu footer .plain { color: var(--ink); }
+    .swu footer .plain:hover { color: #fff; }
     .swu > div:empty, .swu ul:empty, .swu [hidden] { display: none; }
     .swu.fill pre { max-height: none; }
     .swu pre .file { color: var(--ink); }
@@ -390,8 +394,9 @@
       make('header', {}, make('h1', {}, 'Artwork Profiles Uploader'), close),
       drop, list, tally, title, description, destination.box, visibility.box, start, meter, slot, journal,
       make('footer', {},
-        make('a', { href: 'https://steamcommunity.com/sharedfiles/edititem/767/3/', target: '_blank', rel: 'noopener noreferrer' }, 'Artwork showcase: open Steam’s artwork page'),
-        make('a', { href: 'https://www.snawsdesigns.com', target: '_blank', rel: 'noopener noreferrer' }, 'Order Best Steam and Discord design')));
+        make('a', { href: 'https://steamcommunity.com/sharedfiles/edititem/767/3/', target: '_blank', rel: 'noopener noreferrer', className: 'button' }, 'Artwork Showcase Upload'),
+        make('a', { href: 'https://www.snawsdesigns.com', target: '_blank', rel: 'noopener noreferrer', className: 'plain' }, 'Order Best Steam and Discord Design'),
+        make('a', { href: 'https://discord.gg/ArtworkProfiles', target: '_blank', rel: 'noopener noreferrer', className: 'plain' }, 'discord.gg/ArtworkProfiles')));
     frame.style.cssText = frameStyle;
 
     const say = line => {

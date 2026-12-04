@@ -223,7 +223,7 @@ function installFakeSteam() {
   await artPage.locator('#other').setInputFiles(tmp('files', '1.gif')); await artPage.waitForTimeout(400);
   check('artwork page: a file field outside the artwork form is left alone', (await artPage.evaluate(async () => new Uint8Array(await document.getElementById('other').files[0].arrayBuffer()).at(-1))) === 0x3b);
   await artPage.close();
-  check('the panel links to the Steam artwork page', (await ui.locator('footer a').first().getAttribute('href')) === 'https://steamcommunity.com/sharedfiles/edititem/767/3/' && (await ui.locator('footer a').nth(1).getAttribute('href')) === 'https://www.snawsdesigns.com');
+  check('the panel links to the Steam artwork page', (await ui.locator('footer a').first().getAttribute('href')) === 'https://steamcommunity.com/sharedfiles/edititem/767/3/' && (await ui.locator('footer a').nth(1).getAttribute('href')) === 'https://www.snawsdesigns.com' && (await ui.locator('footer a').nth(2).getAttribute('href')) === 'https://discord.gg/ArtworkProfiles');
   await ui.locator('label', { hasText: 'Workshop' }).click(); await ui.locator('label', { hasText: 'Hidden' }).click(); log = await run(['1.gif'], 1);
   check('hidden option: visibility 2 is what gets sent', /DONE:/.test(log) && (await page.evaluate(() => fake.publish.visibility)) === 2);
   await ui.locator('label', { hasText: 'Friends only' }).click(); log = await run(['1.gif'], 1);
