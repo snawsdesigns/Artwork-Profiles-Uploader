@@ -57,13 +57,13 @@ function installFakeSteam() {
 }
 
 (async () => {
-  const received = [];
+  const received = []; let failAt = 0, seen = 0; // failAt: which of the next uploads the storage server refuses
   const storage = https.createServer({ key: fs.readFileSync(tmp('key.pem')), cert: fs.readFileSync(tmp('cert.pem')) }, (req, res) => {
     const chunks = [];
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
       received.push({ host: req.headers.host, url: req.url, type: req.headers['content-type'], cookie: req.headers.cookie, auth: req.headers.authorization, referer: req.headers.referer, body: Buffer.concat(chunks) });
-      if (req.url.startsWith('/deny')) res.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code>\n<Message>The   signature does not match</Message></Error>'); else if (req.url.startsWith('/redirect')) res.writeHead(307, { Location: 'https://steamcloud-other.storage.googleapis.com/stolen' }).end(); else res.writeHead(200).end();
+      if ((failAt && ++seen === failAt) || req.url.startsWith('/deny')) res.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code>\n<Message>The   signature does not match</Message></Error>'); else if (req.url.startsWith('/redirect')) res.writeHead(307, { Location: 'https://steamcloud-other.storage.googleapis.com/stolen' }).end(); else res.writeHead(200).end();
     });
   });
   await new Promise(ready => storage.listen(8443, '127.0.0.1', ready));
@@ -114,8 +114,10 @@ function installFakeSteam() {
   check('storage got three files ending in 21, right type', received.length === 3 && received.every(r => r.body.length === GIF.length && r.body.at(-1) === 0x21 && r.type === 'image/gif'), received.map(r => r.host).join(' '));
   check('the cookie for the storage host was not sent, and no referrer', received.some(r => r.host.endsWith('.storage.googleapis.com')) && received.every(r => !r.cookie && !r.referer));
   check('per file: begin, commit, publish and nothing else', JSON.stringify(await page.evaluate(() => fake.sent.slice(0, 3))) === '["Cloud.BeginHTTPUpload#1","Cloud.CommitHTTPUpload#1",7311]' && (await page.evaluate(() => fake.sent.length)) === 9);
-  const fit = await page.evaluate(() => document.getElementById('artwork-profiles-uploader').offsetHeight) - (await ui.locator('section').evaluate(e => e.offsetHeight));
-  check('the frame is no taller than the panel, so no empty space below', fit <= 6, 'difference ' + fit);
+  const heights = [await page.evaluate(() => document.getElementById('artwork-profiles-uploader').offsetHeight)];
+  await ui.locator('input[type=file]').setInputFiles(['1.gif', '2.gif', '10.gif'].map(f => tmp('files', f))); await page.waitForTimeout(200);
+  heights.push(await page.evaluate(() => document.getElementById('artwork-profiles-uploader').offsetHeight)); await ui.locator('button.clear').click();
+  check('the frame keeps one size whatever is chosen, so the page learns nothing from it', heights[0] === heights[1], heights.join(' '));
   check('controls are usable again afterwards', await ui.locator('button', { hasText: 'Upload' }).isEnabled());
 
   // --- what a hostile script in the Steam page can and cannot do ---
@@ -173,6 +175,12 @@ function installFakeSteam() {
   check('a storage refusal shows the reason the server gave', /storage answered HTTP 403: <Error><Code>SignatureDoesNotMatch<\/Code> <Message>The signature does not match/.test(log), failure(log));
   check('after a failure the files stay chosen', (await ui.locator('ul li').count()) === 2);
   await page.evaluate(() => { fake.path = null; fake.titles = []; });
+  failAt = 2; seen = 0; log = await run(['1.gif', '2.gif', '10.gif'], 3); failAt = 0;
+  check('after a failure halfway, the published file leaves the list', /The 1 published file was taken off the list\. Upload continues with part 2\./.test(log) && (await ui.locator('ul li').count()) === 2 && (await ui.locator('ul li b').first().textContent()) === '2.gif', log.slice(-160));
+  await page.evaluate(() => { fake.titles = []; fake.sent = []; }); const before = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => ((await logText()).slice(before).match(/DONE:/g) || []).length >= 2);
+  check('trying again publishes only the rest, numbered 2 and 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2,3]' && (await page.evaluate(() => fake.sent.filter(x => x === 7311).length)) === 2 && (await ui.locator('ul li').count()) === 0);
+  await page.evaluate(() => { fake.titles = []; });
   log = await run(['1.gif', '2.gif'], 2);
   check('after a full success the chosen files are cleared', (await ui.locator('ul li').count()) === 0);
   await page.evaluate(() => { fake.sent = []; }); await ui.locator('button', { hasText: 'Upload' }).click(); await page.waitForTimeout(300);
@@ -201,7 +209,7 @@ function installFakeSteam() {
   const count0 = received.length;
   const artPage = await context.newPage();
   await artPage.route('https://steamcommunity.com/sharedfiles/edititem/767/3/**', route => route.fulfill({ status: 200, contentType: 'text/html', body:
-    '<!doctype html><form id="f"><input type="file" id="file" name="file"><input type="hidden" id="image_width" name="image_width" value="0"><input type="hidden" id="image_height" name="image_height" value="0"></form><a id="save" href="#">Save</a>' +
+    '<!doctype html><input type="file" id="other"><form id="f"><input type="file" id="file" name="file"><input type="hidden" id="image_width" name="image_width" value="0"><input type="hidden" id="image_height" name="image_height" value="0"></form><a id="save" href="#">Save</a>' +
     '<script>file.onchange = () => { const w = document.getElementById("image_width"); if (w) { w.value = 640; document.getElementById("image_height").value = 3000; } }; save.onclick = () => { window.sent = Object.fromEntries(new FormData(f)); document.getElementById("file").files[0].arrayBuffer().then(b => { window.lastByte = new Uint8Array(b).at(-1); }); return false; };</script>' }));
   await artPage.goto('https://steamcommunity.com/sharedfiles/edititem/767/3/');
   await artPage.getByText('Long artwork mode is on').waitFor();
@@ -212,6 +220,8 @@ function installFakeSteam() {
   await artPage.evaluate(() => { delete window.lastByte; });
   await artPage.locator('#file').setInputFiles(tmp('files', 'art.png')); await artPage.getByText('art.png was changed to 21').waitFor(); await artPage.locator('#save').click(); await artPage.waitForFunction(() => 'lastByte' in window);
   check('artwork page: a PNG is sent ending in 21 too', (await artPage.evaluate(() => window.lastByte)) === 0x21 && fs.readFileSync(tmp('files', 'art.png')).at(-1) === 0x82);
+  await artPage.locator('#other').setInputFiles(tmp('files', '1.gif')); await artPage.waitForTimeout(400);
+  check('artwork page: a file field outside the artwork form is left alone', (await artPage.evaluate(async () => new Uint8Array(await document.getElementById('other').files[0].arrayBuffer()).at(-1))) === 0x3b);
   await artPage.close();
   check('the panel links to the Steam artwork page', (await ui.locator('footer a').first().getAttribute('href')) === 'https://steamcommunity.com/sharedfiles/edititem/767/3/' && (await ui.locator('footer a').nth(1).getAttribute('href')) === 'https://www.snawsdesigns.com');
   await ui.locator('label', { hasText: 'Workshop' }).click(); await ui.locator('label', { hasText: 'Hidden' }).click(); log = await run(['1.gif'], 1);

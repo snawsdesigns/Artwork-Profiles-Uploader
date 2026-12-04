@@ -59,6 +59,18 @@
   }
 
   // Sends the file to Steam's storage. No cookies, no redirects (a redirect would dodge the address check), and a time limit.
+  // Reads at most `limit` bytes of an answer and gives up after 5 seconds, so a hostile server cannot stall the queue or fill memory.
+  async function firstBytes(response, limit) {
+    if (!response.body) return '';
+    const reader = response.body.getReader(), parts = [];
+    const stop = setTimeout(() => reader.cancel().catch(() => {}), 5000);
+    try {
+      for (let size = 0; size < limit;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); size += value.length; }
+    } catch { /* an unreadable answer is treated as no explanation */ }
+    clearTimeout(stop); reader.cancel().catch(() => {});
+    return new TextDecoder().decode(await new Blob(parts).slice(0, limit).arrayBuffer());
+  }
+
   async function put(url, headers, data) {
     const target = new URL(url), refusal = reasonToRefuse(target, headers, data);
     if (refusal) throw new Error(refusal);
@@ -67,7 +79,7 @@
     catch (error) { throw new Error('upload failed: ' + (error && error.message)); }
     if (!response.ok) {
       // Show the start of the storage server's own explanation; the log cleans the text before printing it.
-      const reason = await response.text().then(text => text.replace(/\s+/g, ' ').trim().slice(0, 200), () => '');
+      const reason = (await firstBytes(response, 4096)).replace(/\s+/g, ' ').trim().slice(0, 200);
       throw new Error('storage answered HTTP ' + response.status + (reason ? ': ' + reason : ''));
     }
   }

@@ -60,6 +60,18 @@
   }
 
   // Sends the file to Steam's storage. No cookies, no redirects (a redirect would dodge the address check), and a time limit.
+  // Reads at most `limit` bytes of an answer and gives up after 5 seconds, so a hostile server cannot stall the queue or fill memory.
+  async function firstBytes(response, limit) {
+    if (!response.body) return '';
+    const reader = response.body.getReader(), parts = [];
+    const stop = setTimeout(() => reader.cancel().catch(() => {}), 5000);
+    try {
+      for (let size = 0; size < limit;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); size += value.length; }
+    } catch { /* an unreadable answer is treated as no explanation */ }
+    clearTimeout(stop); reader.cancel().catch(() => {});
+    return new TextDecoder().decode(await new Blob(parts).slice(0, limit).arrayBuffer());
+  }
+
   async function put(url, headers, data) {
     const target = new URL(url), refusal = reasonToRefuse(target, headers, data);
     if (refusal) throw new Error(refusal);
@@ -68,7 +80,7 @@
     catch (error) { throw new Error('upload failed: ' + (error && error.message)); }
     if (!response.ok) {
       // Show the start of the storage server's own explanation; the log cleans the text before printing it.
-      const reason = await response.text().then(text => text.replace(/\s+/g, ' ').trim().slice(0, 200), () => '');
+      const reason = (await firstBytes(response, 4096)).replace(/\s+/g, ' ').trim().slice(0, 200);
       throw new Error('storage answered HTTP ' + response.status + (reason ? ': ' + reason : ''));
     }
   }
@@ -76,6 +88,8 @@
   // ===== Upload queue and panel =====
   const SIZE_LIMIT = 5 * 1024 * 1024, BATCH_LIMIT = 5, BLANK = 'ㅤ'; // the title of part N is N blank characters
   const DESTINATION_NAMES = { workshop: 'a Workshop item', screenshot: 'a screenshot', guide: 'a guide' };
+  // File names are shown without control characters and without characters that reverse the reading direction.
+  const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -174,6 +188,7 @@
     .swu a:hover { color: var(--action-up); }
     .swu footer { display: flex; flex-direction: column; gap: 4px; }
     .swu > div:empty, .swu ul:empty, .swu [hidden] { display: none; }
+    .swu.fill pre { max-height: none; }
     .swu pre .file { color: var(--ink); }
     .swu pre .done, .swu pre .done a { color: #a4d007; }
     .swu pre .failed { color: #ff8a7a; }
@@ -219,6 +234,7 @@
 
     // The chosen files, in the order they will be published.
     let chosen = [], busy = false;
+    let published = 0; // how many parts of the current selection are already on Steam (after a batch that stopped halfway)
     const byName = new Intl.Collator(undefined, { numeric: true }); // so that 2.gif comes before 10.gif
     const sizeText = bytes => bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB';
     const showFiles = () => {
@@ -228,12 +244,13 @@
         picture.addEventListener('error', () => picture.replaceWith(make('i'))); // a page that forbids previews still gets the list
         const remove = make('button', { type: 'button', className: 'quiet remove', disabled: busy }, 'Remove');
         remove.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = chosen.filter(other => other !== file); showFiles(); } });
-        return make('li', {}, picture, make('div', {}, make('b', {}, file.name.replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 120)), make('small', {}, sizeText(file.size))), remove);
+        return make('li', {}, picture, make('div', {}, make('b', {}, tidyName(file.name)), make('small', {}, sizeText(file.size))), remove);
       }));
       tally.hidden = chosen.length < 2; count.textContent = chosen.length + ' files, published in this order';
     };
     const choose = files => {
       if (busy) return;
+      published = 0;
       if (files.length > BATCH_LIMIT) { chosen = []; say('Choose no more than ' + BATCH_LIMIT + ' files at once. The selection was cleared.'); }
       else chosen = Array.from(files).sort((a, b) => byName.compare(a.name, b.name));
       showFiles();
@@ -242,7 +259,7 @@
     for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('over'); if (event.isTrusted && event.dataTransfer) choose(event.dataTransfer.files); });
-    clear.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = []; showFiles(); } });
+    clear.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = []; published = 0; showFiles(); } });
 
     const setBusy = state => {
       busy = state; drop.classList.toggle('locked', state);
@@ -256,27 +273,32 @@
       const ownTitle = title.value.trim(), ownDescription = description.value.trim();
       if (new TextEncoder().encode(ownTitle).length > 128) return say('The title is too long: Steam allows 128 bytes.');
       if (new TextEncoder().encode(ownDescription).length > 8000) return say('The description is too long: Steam allows 8000 bytes.');
-      let allDone = true;
+      let doneNow = 0;
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
       for (let i = 0; i < queue.length; i++) {
-        say('[' + (i + 1) + '/' + queue.length + '] ' + queue[i].name.replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 120));
+        say('[' + (i + 1) + '/' + queue.length + '] ' + tidyName(queue[i].name));
         try {
           // Without a title of your own, part N is named with N invisible characters.
-          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(i + 1), ownDescription, chosenVisibility, chosenDestination, line => say('    ' + line), slot);
+          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => say('    ' + line), slot);
           say('    DONE: https://steamcommunity.com/sharedfiles/filedetails/?id=' + itemId);
-          meter.value = i + 1;
+          meter.value = i + 1; doneNow++;
         } catch (error) {
           say('    FAILED: ' + printable(error && error.message)); // stop here so the parts stay in order
-          say('    Stopped. Check on Steam which items appeared before trying again.');
-          allDone = false;
+          say('    Stopped. Check on Steam whether this item appeared before trying again.');
           break;
         }
       }
       setBusy(false);
       // After a full success the selection is cleared, so a second click cannot publish the same files again.
-      if (allDone) { chosen = []; showFiles(); }
+      if (doneNow === queue.length) { chosen = []; published = 0; }
+      else {
+        // The files that were published leave the list, so trying again cannot publish them twice; numbering goes on from there.
+        chosen = queue.slice(doneNow); published += doneNow;
+        if (doneNow > 0) say('    The ' + doneNow + ' published file' + (doneNow > 1 ? 's were' : ' was') + ' taken off the list. Upload continues with part ' + (published + 1) + '.');
+      }
+      showFiles();
     });
     return frame;
   }
@@ -284,8 +306,11 @@
 
   document.body.style.cssText = 'margin:0;background:#17212e';
   document.adoptedStyleSheets = [panelSheet()];
-  const panel = buildPanel('', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM));
+  // The frame has a fixed size (a size that followed the content would tell the Steam page how many files are chosen),
+  // so the log stretches to fill whatever room is left.
+  const panel = buildPanel('min-height:100vh;', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM));
+  panel.classList.add('fill');
   document.body.append(panel);
-  // Tell the frame how tall the panel is, so it fits with no empty space below.
-  new ResizeObserver(() => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'size', height: panel.offsetHeight + 2 }, STEAM)).observe(panel);
+  // A file dropped beside the drop box must not make the browser open it in place of the panel.
+  for (const type of ['dragover', 'drop']) document.addEventListener(type, event => event.preventDefault());
 })();

@@ -26,6 +26,7 @@
   document.addEventListener('change', async event => {
     const field = event.target;
     if (!(field instanceof HTMLInputElement) || field.type !== 'file' || field.files.length !== 1) return;
+    if (width.form && field.form !== width.form) return; // only the file field of the artwork form itself
     const file = field.files[0];
     if (swapped.has(file) || !/\.(gif|png)$/i.test(file.name) || file.size === 0 || file.size > 20 * 1024 * 1024) return;
     const data = new Uint8Array(await file.arrayBuffer());

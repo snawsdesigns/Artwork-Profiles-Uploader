@@ -1,8 +1,11 @@
 
   document.body.style.cssText = 'margin:0;background:#17212e';
   document.adoptedStyleSheets = [panelSheet()];
-  const panel = buildPanel('', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM));
+  // The frame has a fixed size (a size that followed the content would tell the Steam page how many files are chosen),
+  // so the log stretches to fill whatever room is left.
+  const panel = buildPanel('min-height:100vh;', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM));
+  panel.classList.add('fill');
   document.body.append(panel);
-  // Tell the frame how tall the panel is, so it fits with no empty space below.
-  new ResizeObserver(() => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'size', height: panel.offsetHeight + 2 }, STEAM)).observe(panel);
+  // A file dropped beside the drop box must not make the browser open it in place of the panel.
+  for (const type of ['dragover', 'drop']) document.addEventListener(type, event => event.preventDefault());
 })();
