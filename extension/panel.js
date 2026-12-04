@@ -89,7 +89,7 @@
   const SIZE_LIMIT = 5 * 1024 * 1024, BATCH_LIMIT = 5, BLANK = 'ㅤ'; // the title of part N is N blank characters
   const DESTINATION_NAMES = { workshop: 'a Workshop item', screenshot: 'a screenshot', guide: 'a guide' };
   // File names are shown without control characters and without characters that reverse the reading direction.
-  const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?').slice(0, 120);
+  const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -239,21 +239,28 @@
     // The chosen files, in the order they will be published.
     let chosen = [], busy = false;
     let published = 0; // how many parts of the current selection are already on Steam (after a batch that stopped halfway)
+    let settings = ''; // the title, description, type and visibility the stopped batch used
     const byName = new Intl.Collator(undefined, { numeric: true }); // so that 2.gif comes before 10.gif
     const sizeText = bytes => bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB';
     const showFiles = () => {
       for (const picture of list.querySelectorAll('img')) URL.revokeObjectURL(picture.src);
       list.replaceChildren(...chosen.map(file => {
         const picture = make('img', { alt: '', src: URL.createObjectURL(file) });
-        picture.addEventListener('error', () => picture.replaceWith(make('i'))); // a page that forbids previews still gets the list
+        picture.addEventListener('error', () => { URL.revokeObjectURL(picture.src); picture.replaceWith(make('i')); }); // a page that forbids previews still gets the list
         const remove = make('button', { type: 'button', className: 'quiet remove', disabled: busy }, 'Remove');
-        remove.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = chosen.filter(other => other !== file); showFiles(); } });
+        remove.addEventListener('click', event => {
+          if (!event.isTrusted || busy) return;
+          // After a stop, the first file left is the one that failed. If you remove it, it did appear on Steam, so it keeps its part number.
+          if (published > 0 && file === chosen[0]) { published++; say('Part ' + published + ' counted as published. The next file will be part ' + (published + 1) + '.'); }
+          chosen = chosen.filter(other => other !== file); showFiles();
+        });
         return make('li', {}, picture, make('div', {}, make('b', {}, tidyName(file.name)), make('small', {}, sizeText(file.size))), remove);
       }));
       tally.hidden = chosen.length < 2; count.textContent = chosen.length + ' files, published in this order';
     };
     const choose = files => {
       if (busy) return;
+      if (published > 0) say('New files chosen: numbering starts again at part 1.');
       published = 0;
       if (files.length > BATCH_LIMIT) { chosen = []; say('Choose no more than ' + BATCH_LIMIT + ' files at once. The selection was cleared.'); }
       else chosen = Array.from(files).sort((a, b) => byName.compare(a.name, b.name));
@@ -279,6 +286,9 @@
       if (new TextEncoder().encode(ownDescription).length > 8000) return say('The description is too long: Steam allows 8000 bytes.');
       let doneNow = 0;
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
+      const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
+      if (published > 0 && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
+      settings = now;
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
       for (let i = 0; i < queue.length; i++) {
@@ -290,7 +300,7 @@
           meter.value = i + 1; doneNow++;
         } catch (error) {
           say('    FAILED: ' + printable(error && error.message)); // stop here so the parts stay in order
-          say('    Stopped. Check on Steam whether this item appeared before trying again.');
+          say('    Stopped. Check on Steam whether this item appeared. If it did, press Remove on it; if not, press Upload again.');
           break;
         }
       }

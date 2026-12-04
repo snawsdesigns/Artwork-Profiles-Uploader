@@ -6,7 +6,7 @@ All texts for the form fields are in `store/LISTING.md`; the pictures are in `st
 
 - A Google account with 2-Step Verification turned on.
 - 5 US dollars: a one-time fee for the developer account.
-- The package `artwork-profiles-uploader-8.7-chrome-web-store.zip`. It holds only the extension folder, with no tests or sources, as the store requires.
+- The package `artwork-profiles-uploader-8.8-chrome-web-store.zip`. It holds only the extension folder, with no tests or sources, as the store requires.
 - A public link to the privacy policy (step 2).
 
 ## Step 1. Developer account
@@ -14,7 +14,7 @@ All texts for the form fields are in `store/LISTING.md`; the pictures are in `st
 1. Open https://chrome.google.com/webstore/devconsole and sign in with Google.
 2. Accept the agreement and pay the 5 dollar fee.
 3. Fill in the profile: the publisher name everyone will see (for example "snaws designs") and a contact email, which you have to verify.
-4. The store asks whether you are a **trader** or a **non-trader**. If the extension is free and you sell nothing through it, choose **non-trader**. If you count the link to your design-order site as selling, choose trader: the store then shows your address and phone number to everyone. It is your call; when in doubt, non-trader.
+4. The store asks whether you are a **trader** or a **non-trader**. The extension is free, but its panel links to a site where you sell design work, and under the EU rules promoting your own business may count as trading. **Trader** is the safer answer; the store then shows your business address and phone number on the listing. If you choose non-trader, consider removing the design-order link first.
 
 ## Step 2. A public privacy policy link
 
@@ -27,7 +27,7 @@ Before you submit, open it in an incognito window to make sure it loads.
 ## Step 3. Upload the package
 
 1. In the developer dashboard, click **New item**.
-2. Choose `artwork-profiles-uploader-8.7-chrome-web-store.zip`.
+2. Choose `artwork-profiles-uploader-8.8-chrome-web-store.zip`.
 3. The store reads the name, summary and icon from the package.
 
 ## Step 4. Store listing tab
@@ -50,7 +50,7 @@ From `store/LISTING.md`, section "Privacy tab":
 - **Single purpose**: paste the text.
 - **Host permission justification**: paste the text (it explains why the extension needs the Google, Amazon and Azure storage hosts).
 - **Remote code**: "No, I am not using remote code".
-- **Data usage**: tick **Website content** only.
+- **Data usage**: tick **Personally identifiable information**, **Authentication information** and **Website content** (the reasons are in `LISTING.md`).
 - Tick all three certifications at the bottom.
 - **Privacy policy URL**: the link from step 2.
 

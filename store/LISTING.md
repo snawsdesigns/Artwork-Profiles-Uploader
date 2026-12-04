@@ -30,7 +30,7 @@ Also
 - Nothing is uploaded without your click on Upload.
 
 Privacy
-The extension has no servers of its own, collects nothing and stores nothing. Your files go only to Steam. It does not read your cookies, passwords or messages.
+The extension has no servers of its own and stores nothing. Your files, title and description go only to Steam, through your own Steam session. It does not read your cookies or passwords, and it does not keep or send your messages.
 
 You must be logged in to Steam in the same browser. Use it on your own account and within Steam's rules.
 
@@ -71,7 +71,12 @@ The host permissions for *.storage.googleapis.com, *.amazonaws.com and *.blob.co
 
 **Are you using remote code?** No, I am not using remote code.
 
-**Data usage: what user data do you collect?** Tick **Website content** (the images, title and description the user chooses to publish are sent to Steam). Leave the other boxes empty.
+**Data usage: what user data do you collect?** Nothing reaches the developers, but the store counts data the extension sends anywhere, so declare what goes to Steam. Tick:
+- **Personally identifiable information**: the Steam ID (account number) is sent to Steam with each request.
+- **Authentication information**: the Steam session number is sent to Steam with each request.
+- **Website content**: the images, title and description the user chooses to publish.
+
+Leave the other boxes empty.
 
 **Certify the three statements** (all are true for this extension):
 - I do not sell or transfer user data to third parties, outside of the approved use cases.

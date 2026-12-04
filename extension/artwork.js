@@ -22,11 +22,14 @@
   for (const type of ['click', 'keydown', 'change']) document.addEventListener(type, apply, true);
   apply();
   // "Long image": when a GIF or PNG is chosen, put a copy ending in byte 21 into the same field.
+  // Only the file field that belongs with the size fields is touched: the one in their form, or else the nearest one around them.
+  let scope = width.form;
+  for (let node = width.parentElement; !scope && node; node = node.parentElement) if (node.querySelector('input[type=file]')) scope = node;
   const swapped = new WeakSet();
   document.addEventListener('change', async event => {
     const field = event.target;
     if (!(field instanceof HTMLInputElement) || field.type !== 'file' || field.files.length !== 1) return;
-    if (width.form && field.form !== width.form) return; // only the file field of the artwork form itself
+    if (!scope || !scope.contains(field)) return; // only the artwork form's own file field
     const file = field.files[0];
     if (swapped.has(file) || !/\.(gif|png)$/i.test(file.name) || file.size === 0 || file.size > 20 * 1024 * 1024) return;
     const data = new Uint8Array(await file.arrayBuffer());

@@ -63,6 +63,7 @@ function installFakeSteam() {
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
       received.push({ host: req.headers.host, url: req.url, type: req.headers['content-type'], cookie: req.headers.cookie, auth: req.headers.authorization, referer: req.headers.referer, body: Buffer.concat(chunks) });
+      if (req.url.startsWith('/slow')) { res.writeHead(403); res.write('x'); return; }
       if ((failAt && ++seen === failAt) || req.url.startsWith('/deny')) res.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code>\n<Message>The   signature does not match</Message></Error>'); else if (req.url.startsWith('/redirect')) res.writeHead(307, { Location: 'https://steamcloud-other.storage.googleapis.com/stolen' }).end(); else res.writeHead(200).end();
     });
   });
@@ -142,13 +143,15 @@ function installFakeSteam() {
     out.badOp = await ask({ op: 'constructor', args: {} });
     out.sentAfterBad = fake.sent.length;
     postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, location.origin);
+    const frameEl = document.getElementById('artwork-profiles-uploader');
+    dispatchEvent(new MessageEvent('message', { data: { to: 'artwork-profiles-uploader/frame', op: 'close' }, origin: new URL(frameEl.src).origin, source: frameEl.contentWindow }));
     postMessage({ kind: 'put', url: 'https://steamcloud-evil.storage.googleapis.com/a', headers: [], body: 'AAAA' }, location.origin);
     await new Promise(r => setTimeout(r, 400));
     out.frameStillThere = !!document.getElementById('artwork-profiles-uploader');
     return out;
   });
   check('page.js refuses requests the uploader itself would never make', forged.badVisibility.ok === false && forged.badName.ok === false && forged.badSize.ok === false && forged.badOp.timeout === true && forged.sentAfterBad === 0, JSON.stringify(forged).slice(0, 140));
-  check('page scripts cannot close the panel or make the extension upload anything', forged.frameStillThere && received.length === count);
+  check('page scripts cannot close the panel (even with a made-up message event) or make the extension upload anything', forged.frameStillThere && received.length === count);
   const evil = await context.newPage(); await evil.goto('https://evil.example/');
   await page.evaluate(() => { fake.sent = []; });
   await evil.evaluate(async () => { const w = window.open('https://steamcommunity.com/chat/?swu'); await new Promise(r => setTimeout(r, 1500));
@@ -180,6 +183,28 @@ function installFakeSteam() {
   await page.evaluate(() => { fake.titles = []; fake.sent = []; }); const before = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
   await waitFor(async () => ((await logText()).slice(before).match(/DONE:/g) || []).length >= 2);
   check('trying again publishes only the rest, numbered 2 and 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2,3]' && (await page.evaluate(() => fake.sent.filter(x => x === 7311).length)) === 2 && (await ui.locator('ul li').count()) === 0);
+  failAt = 2; seen = 0; await page.evaluate(() => { fake.titles = []; }); log = await run(['1.gif', '2.gif', '10.gif'], 3); failAt = 0;
+  await ui.locator('label', { hasText: 'Screenshot' }).click(); await ui.locator('button', { hasText: 'Upload' }).click(); await page.waitForTimeout(300);
+  const lockLog = (await logText()).slice(-200);
+  check('a stopped batch cannot be continued with other settings', /keep the same title, description, type and visibility/.test(lockLog));
+  await ui.locator('label', { hasText: 'Workshop' }).click();
+  await ui.locator('button.remove').first().click();
+  check('removing the failed file after a stop counts it as published', /Part 2 counted as published\. The next file will be part 3\./.test(await logText()) && (await ui.locator('ul li').count()) === 1);
+  await page.evaluate(() => { fake.titles = []; }); let mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => /DONE:/.test((await logText()).slice(mark)));
+  check('the file after it is then numbered as part 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[3]');
+  failAt = 2; seen = 0; await run(['1.gif', '2.gif'], 2); failAt = 0; await page.waitForTimeout(200);
+  await ui.locator('input[type=file]').setInputFiles([tmp('files', '1.gif')]);
+  check('choosing new files after a stop says numbering starts again', /New files chosen: numbering starts again at part 1\./.test(await logText()));
+  await ui.locator('button.remove').first().click();
+  await page.evaluate(() => { fake.path = '/slow?x=1'; }); const started = Date.now(); log = await run(['1.gif'], 1);
+  check('a storage server that never finishes its answer cannot stall the batch', /storage answered HTTP 403/.test(log) && Date.now() - started < 15000 && await ui.locator('button', { hasText: 'Upload' }).isEnabled(), (Date.now() - started) + ' ms');
+  await page.evaluate(() => { fake.path = null; }); await page.waitForTimeout(300);
+  // passed as data, not as a path: Chromium will not pick a file whose name on disk has these characters
+  await ui.locator('input[type=file]').setInputFiles({ name: 'a\u202egpj\u200b\ufeff\u061c.gif', mimeType: 'image/gif', buffer: GIF });
+  await page.waitForTimeout(300);
+  check('direction-changing and invisible characters in names are shown as ?', (await ui.locator('ul li b').last().textContent()) === 'a?gpj???.gif', JSON.stringify(await ui.locator('ul li b').allTextContents()) + ' ' + (await logText()).slice(-160));
+  await ui.locator('button.remove').first().click();
   await page.evaluate(() => { fake.titles = []; });
   log = await run(['1.gif', '2.gif'], 2);
   check('after a full success the chosen files are cleared', (await ui.locator('ul li').count()) === 0);
@@ -223,6 +248,14 @@ function installFakeSteam() {
   await artPage.locator('#other').setInputFiles(tmp('files', '1.gif')); await artPage.waitForTimeout(400);
   check('artwork page: a file field outside the artwork form is left alone', (await artPage.evaluate(async () => new Uint8Array(await document.getElementById('other').files[0].arrayBuffer()).at(-1))) === 0x3b);
   await artPage.close();
+  const loose = await context.newPage();
+  await loose.route('https://steamcommunity.com/sharedfiles/edititem/767/3?loose', route => route.fulfill({ status: 200, contentType: 'text/html', body:
+    '<!doctype html><input type="file" id="other"><div id="box"><input type="file" id="file"><input type="hidden" id="image_width" value="0"><input type="hidden" id="image_height" value="0"></div>' }));
+  await loose.goto('https://steamcommunity.com/sharedfiles/edititem/767/3?loose'); await loose.getByText('Long artwork mode is on').waitFor();
+  await loose.locator('#other').setInputFiles(tmp('files', '1.gif')); await loose.locator('#file').setInputFiles(tmp('files', '2.gif')); await loose.getByText('was changed to 21').waitFor();
+  const ends = await loose.evaluate(async () => Promise.all(['other', 'file'].map(async id => new Uint8Array(await document.getElementById(id).files[0].arrayBuffer()).at(-1))));
+  check('artwork page without a form: only the file field next to the size fields is changed', ends[0] === 0x3b && ends[1] === 0x21, JSON.stringify(ends));
+  await loose.close();
   check('the panel links to the Steam artwork page', (await ui.locator('footer a').first().getAttribute('href')) === 'https://steamcommunity.com/sharedfiles/edititem/767/3/' && (await ui.locator('footer a').nth(1).getAttribute('href')) === 'https://www.snawsdesigns.com' && (await ui.locator('footer a').nth(2).getAttribute('href')) === 'https://discord.gg/ArtworkProfiles');
   await ui.locator('label', { hasText: 'Workshop' }).click(); await ui.locator('label', { hasText: 'Hidden' }).click(); log = await run(['1.gif'], 1);
   check('hidden option: visibility 2 is what gets sent', /DONE:/.test(log) && (await page.evaluate(() => fake.publish.visibility)) === 2);
