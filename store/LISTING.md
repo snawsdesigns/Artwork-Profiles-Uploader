@@ -12,29 +12,37 @@ Publishes images for Steam profile showcases: Workshop, Screenshot, Guide and lo
 **Description:**
 
 ```
-Publish long GIF, PNG and JPG art to your Steam profile showcases in a few clicks.
+Publish long GIF, PNG and JPG art to your Steam profile showcases in a few clicks, straight from your browser.
 
-How it works
-1. Click the extension button. Steam Chat opens with the uploader panel.
-2. Drop up to five images, named 1.gif, 2.gif, 3.gif to keep them in order.
-3. Choose where they go: Workshop, Screenshot or Guide showcase.
-4. Choose who can see them: Public, Friends only or Hidden.
-5. Press Upload. A link to every published part appears in the log.
+★ What it does
+• Upload up to 5 images at once (GIF, PNG or JPG, up to 5 MB each)
+• Choose the showcase: Workshop, Screenshot or Guide
+• Choose who sees it: Public, Friends only or Hidden
+• Optional title and description. Leave the title empty for an invisible one
+• Files are uploaded in name order (1.gif, 2.gif, 3.gif), so split artwork lines up
+• GIFs are sent as long images automatically; the file on your disk is not changed
+• A clickable link to every published item appears in the log
+• If a batch stops, fix or remove the file and continue where it stopped
 
-Artwork showcase
-The "Artwork Showcase Upload" button opens Steam's own artwork upload page. There the extension turns on long artwork mode by itself; you choose the file, give it a name and press Save as usual.
+★ Long Artwork showcase
+The "Artwork Showcase Upload" button opens Steam's own artwork upload page. The extension turns on long artwork mode there by itself: choose the file, give it a name and press Save as usual.
 
-Also
-- Optional title and description. Leave the title empty for an invisible one.
-- GIFs are sent as "long images" automatically. The file on your disk is not changed.
-- Nothing is uploaded without your click on Upload.
+★ How to use
+1. Log in to Steam in Chrome.
+2. Click the extension icon. Steam Chat opens with the uploader panel.
+3. Drop your images, pick the showcase and visibility.
+4. Press Upload. Nothing is uploaded until you do.
 
-Privacy
-The extension has no servers of its own and stores nothing. Your files, title and description go only to Steam, through your own Steam session. It does not read your cookies or passwords, and it does not keep or send your messages.
+★ Privacy and open source
+• No servers of its own, no analytics, no tracking, nothing stored
+• Your files, title and description go only to Steam, through your own logged-in session
+• It does not read your cookies or passwords, and it does not keep or send your messages
+• The code is open source: https://github.com/snawsdesigns/Artwork-Profiles-Uploader
 
-You must be logged in to Steam in the same browser. Use it on your own account and within Steam's rules.
+Support: https://discord.gg/ArtworkProfiles
+Steam and Discord profile design: https://www.snawsdesigns.com
 
-Not affiliated with Valve. Steam is a trademark of Valve Corporation.
+Use it on your own account and within Steam's rules. Not affiliated with Valve. Steam is a trademark of Valve Corporation.
 ```
 
 **Category:** Tools
