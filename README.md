@@ -24,6 +24,7 @@ Two things are done to every upload: the last byte of a GIF is changed from `3B`
 | `extension/artwork.js` | Runs only on Steam's own artwork upload page. Sets the hidden size fields to 1000 × 1 (the long artwork trick from the Steam guides). The file is sent by Steam's own form; this script sends nothing. |
 | `console/artwork.js` | The same trick as a snippet to paste into DevTools, without the extension. |
 | `console/console.js` | Variant without an extension: paste into DevTools; step 2 is done by hand with `curl.exe` in **PowerShell**. |
+| `store/` | Chrome Web Store pictures: the 128×128 store icon, a 1280×800 screenshot, the 440×280 small promo tile, the 1400×560 marquee, and the 662×662 source of the icon. Not part of the extension. |
 | `src/`, `build.cjs` | The source. `page.js`, `panel.js` and `console.js` are built from the shared parts in `src/` by `node build.cjs` (no dependencies), so the Steam protocol code and the panel exist once. Edit `src/`, never the built files. |
 
 ## Artwork showcase
