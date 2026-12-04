@@ -6,7 +6,7 @@ All texts for the form fields are in `store/LISTING.md`; the pictures are in `st
 
 - A Google account with 2-Step Verification turned on.
 - 5 US dollars: a one-time fee for the developer account.
-- The package `artwork-profiles-uploader-8.12-chrome-web-store.zip`. It holds only the extension folder, with no tests or sources, as the store requires.
+- The package `artwork-profiles-uploader-8.13-chrome-web-store.zip`. It holds only the extension folder, with no tests or sources, as the store requires.
 - A public link to the privacy policy (step 2).
 
 ## Step 1. Developer account
@@ -27,7 +27,7 @@ Before you submit, open it in an incognito window to make sure it loads.
 ## Step 3. Upload the package
 
 1. In the developer dashboard, click **New item**.
-2. Choose `artwork-profiles-uploader-8.12-chrome-web-store.zip`.
+2. Choose `artwork-profiles-uploader-8.13-chrome-web-store.zip`.
 3. The store reads the name, summary and icon from the package.
 
 ## Step 4. Store listing tab
