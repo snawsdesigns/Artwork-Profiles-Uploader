@@ -357,7 +357,8 @@
     .swu pre:empty::before { content: "Progress and the links to the published items appear here."; font-family: "Segoe UI", system-ui, sans-serif; }
     .swu a { color: var(--action); text-underline-offset: 3px; }
     .swu a:hover { color: var(--action-up); }
-    .swu footer { display: flex; flex-direction: column; gap: 6px; }
+    .swu footer { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .swu footer .button { align-self: stretch; }
     .swu footer .button { display: block; margin-bottom: 6px; padding: 9px 12px; text-align: center; text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); transition: border-color .15s, background .15s; }
     .swu footer .button:hover { color: var(--ink); background: var(--field); border-color: var(--action); }
     .swu > div:empty, .swu ul:empty, .swu [hidden] { display: none; }
