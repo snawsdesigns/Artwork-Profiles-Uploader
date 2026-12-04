@@ -51,7 +51,7 @@ Use it on your own account and within Steam's rules. Not affiliated with Valve. 
 
 **Store icon:** `store/icon-128.png`
 
-**Screenshots:** `store/screenshot-1280x800.png`
+**Screenshots:** `store/screenshot-1280x800.png`, then `store/screenshot-2-1280x800.png`
 
 **Small promo tile:** `store/small-promo-440x280.png`
 
