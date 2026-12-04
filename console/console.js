@@ -302,7 +302,10 @@
     if (commit.eresult !== 1 || commit.committed !== true) throw new Error('Steam Cloud did not keep the file (result ' + printable(commit.eresult) + ')');
     say('step 4 of 4: publishing as ' + DESTINATION_NAMES[destination]);
     // Never retried: after a timeout the item may exist anyway.
-    const published = await steam('publish', { name, title, description, visibility, destination });
+    let published;
+    // Without an answer we cannot know: Steam may have published the item anyway.
+    try { published = await steam('publish', { name, title, description, visibility, destination }); }
+    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: true }); }
     if (published.isPublishReply !== true || published.eresult !== 1 || typeof published.itemId !== 'string' || !/^[1-9][0-9]{4,19}$/.test(published.itemId)) throw new Error('Steam did not publish the item (result ' + printable(published.eresult) + ')');
     if (published.needsAgreement === true) say('note: Steam keeps the item hidden until you accept the Workshop agreement (open the item page)');
     return published.itemId;
@@ -411,6 +414,7 @@
     let chosen = [], busy = false;
     let published = 0; // how many parts of the current selection are already on Steam (after a batch that stopped halfway)
     let settings = ''; // the title, description, type and visibility the stopped batch used
+    let unsure = false; // the batch stopped while publishing, so the first file left may be on Steam already
     const byName = new Intl.Collator(undefined, { numeric: true }); // so that 2.gif comes before 10.gif
     const sizeText = bytes => bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB';
     const showFiles = () => {
@@ -421,8 +425,8 @@
         const remove = make('button', { type: 'button', className: 'quiet remove', disabled: busy }, 'Remove');
         remove.addEventListener('click', event => {
           if (!event.isTrusted || busy) return;
-          // After a stop, the first file left is the one that failed. If you remove it, it did appear on Steam, so it keeps its part number.
-          if (published > 0 && file === chosen[0]) { published++; say('Part ' + published + ' counted as published. The next file will be part ' + (published + 1) + '.'); }
+          // The batch stopped while this file was being published, and you remove it: it did appear on Steam, so it keeps its part number.
+          if (unsure && file === chosen[0]) { unsure = false; published++; say('Part ' + published + ' counted as published. The next file will be part ' + (published + 1) + '.'); }
           chosen = chosen.filter(other => other !== file); showFiles();
         });
         return make('li', {}, picture, make('div', {}, make('b', {}, tidyName(file.name)), make('small', {}, sizeText(file.size))), remove);
@@ -431,6 +435,7 @@
     };
     const choose = files => {
       if (busy) return;
+      unsure = false;
       if (published > 0) say('New files chosen: numbering starts again at part 1.');
       published = 0;
       if (files.length > BATCH_LIMIT) { chosen = []; say('Choose no more than ' + BATCH_LIMIT + ' files at once. The selection was cleared.'); }
@@ -441,7 +446,7 @@
     for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('over'); if (event.isTrusted && event.dataTransfer) choose(event.dataTransfer.files); });
-    clear.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = []; published = 0; showFiles(); } });
+    clear.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = []; published = 0; unsure = false; showFiles(); } });
 
     const setBusy = state => {
       busy = state; drop.classList.toggle('locked', state);
@@ -459,7 +464,7 @@
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
       if (published > 0 && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
-      settings = now;
+      settings = now; unsure = false;
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
       for (let i = 0; i < queue.length; i++) {
@@ -471,7 +476,8 @@
           meter.value = i + 1; doneNow++;
         } catch (error) {
           say('    FAILED: ' + printable(error && error.message)); // stop here so the parts stay in order
-          say('    Stopped. Check on Steam whether this item appeared. If it did, press Remove on it; if not, press Upload again.');
+          if (error && error.maybePublished) { unsure = true; say('    Stopped while publishing: Steam did not answer. Check on Steam whether this item appeared. If it did, press Remove on it; if not, press Upload again.'); }
+          else say('    Stopped. This file was not published. Fix it or press Remove on it, then press Upload to go on with the rest.');
           break;
         }
       }

@@ -1,6 +1,6 @@
 # Privacy policy: Artwork Profiles Uploader
 
-Last updated: 4 December 2026 (version 8.8)
+Last updated: 4 December 2026 (version 8.9)
 
 Artwork Profiles Uploader is a browser extension that publishes images you choose to your own Steam profile showcases. This page explains what it does with data.
 

@@ -44,6 +44,7 @@ function installFakeSteam() {
       deliver(frame(147, replyHeader, pbEncode(CommitUploadResponse, { file_committed: true })));
     } else if (code === 7311) {
       fake.publish = pbDecode(PublishFileRequest, body); fake.titles.push(fake.publish.title);
+      if (fake.closeOnPublish) { fake.closeOnPublish = false; fake.nextItem++; setTimeout(() => socket.dispatchEvent(new Event('close')), 5); return; } // published, but the answer is lost
       // The reply arrives inside a gzipped batch, after a neighbour whose header cannot be decoded.
       const broken = new Uint8Array([5, 0, 0, 0x80, 1, 0, 0, 0, 0x0f]);
       const good = frame(7312, replyHeader, pbEncode(PublishFileResponse, { eresult: 1, published_file_id: String(++fake.nextItem) }));
@@ -189,10 +190,18 @@ function installFakeSteam() {
   check('a stopped batch cannot be continued with other settings', /keep the same title, description, type and visibility/.test(lockLog));
   await ui.locator('label', { hasText: 'Workshop' }).click();
   await ui.locator('button.remove').first().click();
-  check('removing the failed file after a stop counts it as published', /Part 2 counted as published\. The next file will be part 3\./.test(await logText()) && (await ui.locator('ul li').count()) === 1);
+  check('removing a file that failed before publishing does not count it', !/counted as published/.test(await logText()) && /This file was not published/.test(await logText()) && (await ui.locator('ul li').count()) === 1);
   await page.evaluate(() => { fake.titles = []; }); let mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
   await waitFor(async () => /DONE:/.test((await logText()).slice(mark)));
-  check('the file after it is then numbered as part 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[3]');
+  check('the next file then takes the free part number 2', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2]');
+  await page.evaluate(() => { fake.titles = []; fake.closeOnPublish = true; }); log = await run(['1.gif', '2.gif', '10.gif'], 3); await page.waitForTimeout(200);
+  check('a lost answer while publishing says the item may be on Steam', /Stopped while publishing: Steam did not answer/.test(log), log.slice(-120));
+  await page.evaluate(() => { window.g_FriendsUIApp.m_CMInterface.m_Socket.readyState = 1; });
+  await ui.locator('button.remove').first().click();
+  check('removing that file counts it as published', /Part 1 counted as published\. The next file will be part 2\./.test(await logText()) && (await ui.locator('ul li').count()) === 2);
+  await page.evaluate(() => { fake.titles = []; }); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => ((await logText()).slice(mark).match(/DONE:/g) || []).length >= 2);
+  check('the rest are then numbered 2 and 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2,3]');
   failAt = 2; seen = 0; await run(['1.gif', '2.gif'], 2); failAt = 0; await page.waitForTimeout(200);
   await ui.locator('input[type=file]').setInputFiles([tmp('files', '1.gif')]);
   check('choosing new files after a stop says numbering starts again', /New files chosen: numbering starts again at part 1\./.test(await logText()));
