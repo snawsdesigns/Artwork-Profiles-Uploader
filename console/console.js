@@ -360,8 +360,6 @@
     .swu footer { display: flex; flex-direction: column; gap: 6px; }
     .swu footer .button { display: block; margin-bottom: 6px; padding: 9px 12px; text-align: center; text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); transition: border-color .15s, background .15s; }
     .swu footer .button:hover { color: var(--ink); background: var(--field); border-color: var(--action); }
-    .swu footer .plain { color: var(--ink); }
-    .swu footer .plain:hover { color: #fff; }
     .swu > div:empty, .swu ul:empty, .swu [hidden] { display: none; }
     .swu.fill pre { max-height: none; }
     .swu pre .file { color: var(--ink); }
