@@ -47,9 +47,14 @@
     // Never retried: after a timeout the item may exist anyway.
     let published;
     // Without an answer we cannot know: Steam may have published the item anyway.
+    // Only an error from before the request left (notSent) is sure to mean nothing was published.
     try { published = await steam('publish', { name, title, description, visibility, destination }); }
-    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: true }); }
-    if (published.isPublishReply !== true || published.eresult !== 1 || typeof published.itemId !== 'string' || !/^[1-9][0-9]{4,19}$/.test(published.itemId)) throw new Error('Steam did not publish the item (result ' + printable(published.eresult) + ')');
+    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: !(error && error.notSent === true) }); }
+    if (published.isPublishReply !== true || published.eresult !== 1 || typeof published.itemId !== 'string' || !/^[1-9][0-9]{4,19}$/.test(published.itemId)) {
+      // Result 1 (OK) in an answer that cannot be read, or 16 (Timeout): Steam may have made the item all the same.
+      const unclear = published.eresult === 1 || published.eresult === 16;
+      throw Object.assign(new Error((unclear ? 'unclear answer from Steam' : 'Steam did not publish the item') + ' (result ' + printable(published.eresult) + ')'), { maybePublished: unclear });
+    }
     if (published.needsAgreement === true) say('note: Steam keeps the item hidden until you accept the Workshop agreement (open the item page)');
     return published.itemId;
   }
@@ -116,7 +121,7 @@
   `;
 
   // Builds the panel. The caller decides where it is shown and what Close does.
-  function buildPanel(frameStyle, onClose) {
+  function buildPanel(frameStyle, onClose, refusal = '') {
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     const group = (name, legend, options) => {
       const inputs = options.map(([value], i) => make('input', { type: 'radio', name, value, checked: i === 0 }));
@@ -196,7 +201,7 @@
     };
     close.addEventListener('click', event => { if (event.isTrusted) onClose(); });
     start.addEventListener('click', async event => {
-      if (!event.isTrusted || busy) return; // a real click or key press only
+      if (!event.isTrusted || busy || refusal) return; // a real click or key press only
       const queue = chosen.slice();
       if (queue.length === 0 || queue.length > BATCH_LIMIT) return say('Choose between 1 and ' + BATCH_LIMIT + ' files.');
       const ownTitle = title.value.trim(), ownDescription = description.value.trim();
@@ -205,7 +210,7 @@
       let doneNow = 0;
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
-      if (published > 0 && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
+      if ((published > 0 || unsure) && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
       settings = now; unsure = false;
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
@@ -217,7 +222,7 @@
           meter.value = i + 1; doneNow++;
         } catch (error) {
           say('FAILED: ' + tidyName(queue[i].name) + ': ' + printable(error && error.message)); // stop here so the parts stay in order
-          if (error && error.maybePublished) { unsure = true; say('Stopped while publishing: Steam did not answer. Check on Steam whether this item appeared. If it did, press Remove on it; if not, press Upload again.'); }
+          if (error && error.maybePublished) { unsure = true; say('Stopped while publishing: it is not known whether Steam made this item. Check on Steam whether it appeared. If it did, press Remove on it; if not, press Upload again.'); }
           else say('Stopped. This file was not published. Fix it or press Remove on it, then press Upload to go on with the rest.');
           break;
         }
@@ -231,6 +236,7 @@
       }
       showFiles();
     });
+    if (refusal) { say(refusal); start.disabled = true; } // Upload stays off
     return frame;
   }
   const panelSheet = () => { const sheet = new CSSStyleSheet(); sheet.replaceSync(PANEL_CSS); return sheet; };

@@ -48,14 +48,16 @@
   }
 
   // Sends one request and waits for its reply. The listener exists only while the request is pending.
+  // Errors from before a request leaves for Steam carry notSent, so the panel knows Steam never saw it.
+  const notSent = message => Object.assign(new Error(message), { notSent: true });
   function request(code, schema, message, method) {
     const cm = window.g_FriendsUIApp?.m_CMInterface;
-    if (cm && (typeof cm.BIsConnected !== 'function' || !('m_bLoggedOn' in cm))) return Promise.reject(new Error('Steam changed its page; this extension needs an update'));
-    if (!cm || !cm.BIsConnected() || !cm.m_bLoggedOn) return Promise.reject(new Error('Steam Chat is not connected yet (wait for the friends list)'));
+    if (cm && (typeof cm.BIsConnected !== 'function' || !('m_bLoggedOn' in cm))) return Promise.reject(notSent('Steam changed its page; this extension needs an update'));
+    if (!cm || !cm.BIsConnected() || !cm.m_bLoggedOn) return Promise.reject(notSent('Steam Chat is not connected yet (wait for the friends list)'));
     // If Steam renames the parts of its page this relies on, say so instead of waiting forever.
-    if (typeof cm.m_steamid?.ConvertTo64BitString !== 'function' || !Number.isInteger(cm.m_Session?.m_nSessionID) || !('m_Socket' in cm)) return Promise.reject(new Error('Steam changed its page; this extension needs an update'));
+    if (typeof cm.m_steamid?.ConvertTo64BitString !== 'function' || !Number.isInteger(cm.m_Session?.m_nSessionID) || !('m_Socket' in cm)) return Promise.reject(notSent('Steam changed its page; this extension needs an update'));
     const socket = cm.m_Socket;
-    if (!socket || socket.readyState !== 1) return Promise.reject(new Error('the Steam connection is closed'));
+    if (!socket || socket.readyState !== 1) return Promise.reject(notSent('the Steam connection is closed'));
     const jobId = (crypto.getRandomValues(new BigUint64Array(1))[0] >> 1n).toString();
     const header = pbEncode(Header, {
       steamid: cm.m_steamid.ConvertTo64BitString(), client_sessionid: cm.m_Session.m_nSessionID,
@@ -78,14 +80,14 @@
       };
       const timer = setTimeout(() => finish(reject, new Error('Steam did not answer in 45 seconds')), REPLY_TIMEOUT_MS);
       socket.addEventListener('message', onFrame); socket.addEventListener('close', onClose);
-      try { socket.send(frame); } catch (error) { finish(reject, error); }
+      try { socket.send(frame); } catch (error) { finish(reject, notSent(String(error && error.message))); }
     });
   }
   const callService = (method, schema, message) => request(EMSG.ServiceMethodCallFromClient, schema, message, method);
 
   // Requests reach this code as window messages, which any script on the page can send, so the values are checked
   // before anything is encoded: only what the uploader itself would ask for is passed on to Steam.
-  const expect = (condition, what) => { if (!condition) throw new Error('refused: unexpected ' + what); };
+  const expect = (condition, what) => { if (!condition) throw notSent('refused: unexpected ' + what); };
   const checkFile = (sha, name) => { expect(typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha), 'checksum'); expect(typeof name === 'string' && /^upload_[0-9a-f]{16}\.(gif|png|jpg)$/.test(name), 'file name'); };
 
   // The three things this code ever asks Steam to do.

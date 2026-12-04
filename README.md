@@ -42,6 +42,8 @@ At most 5 files per batch; click the box or drop the files onto it. Leave **Titl
 
 Try **Hidden** with one small file first. If you see `FAILED`, do not click Upload again blindly: read the message.
 
+**Keep one copy installed.** To update a folder you loaded unpacked, replace the files in that same folder and press the reload arrow in `chrome://extensions`; do not load a second folder. If you install the Chrome Web Store version, remove the unpacked one. When the panel finds a second copy, it says so and keeps **Upload** off, because with two copies each file would be published twice.
+
 **Use a separate Chrome profile with no other extensions** (see Security).
 
 ## Security
@@ -49,7 +51,7 @@ Try **Hidden** with one small file first. If you see `FAILED`, do not click Uplo
 What the extension does not do: read cookies, passwords or chat messages; contact anything other than Steam (through the page's own connection) and Steam Cloud storage; send anything without a real click on **Upload**.
 
 Where files can go: only to hosts shaped like Steam's storage names —
-`steamcloud-<region>.storage.googleapis.com`, `steamcloud-<region>.s3[.dualstack].<aws-region>.amazonaws.com`, `steamcloud<region>.blob.core.windows.net` — over HTTPS, without cookies, without following redirects, with an allow-list of request headers.
+`steamcloud-<region>.storage.googleapis.com`, `steamcloud-<region>.s3[.dualstack].<aws-region>.amazonaws.com`, `steamcloud<region>.blob.core.windows.net` — over HTTPS, without cookies, without following redirects, with an allow-list of request headers. Chrome enforces a second limit on its own: the panel's content security policy lets it connect only to those three storage domains.
 
 Known limits (not fixed):
 
@@ -58,6 +60,7 @@ Known limits (not fixed):
 - **The console variant has no protection at all** against other scripts on the page: they could change the command it shows. Run the command in PowerShell only (not cmd), and check that it starts with `curl.exe` and contains a single `https://steamcloud…` address.
 - Only Google storage has been seen working end to end on real Steam (Amsterdam). Steam has also returned Amazon (Dublin) and Azure (Frankfurt) addresses; uploads to those are unconfirmed. For Azure the extension passes on the `Authorization` header Steam supplies, and only to Azure hosts.
 - The storage server sees the extension's ID in the `Origin` header of the upload.
+- A stopped batch is remembered only while the uploader tab stays open. After a reload, choosing the same files starts again at part 1, so remove the parts that are already on Steam first.
 - The Chrome host permissions are broader than the code's own checks (`*.storage.googleapis.com`, `*.amazonaws.com`, `*.blob.core.windows.net`), because Chrome match patterns cannot express the name shape.
 
 Found a problem? Please open an issue.

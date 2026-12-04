@@ -42,12 +42,14 @@ function installFakeSteam() {
         request_headers: [{ name: 'Content-Type', value: 'image/gif' }, { name: 'Content-Length', value: '999' }, { name: fake.extraHeader, value: 'b' }] })));
     } else if (header.target_job_name === 'Cloud.CommitHTTPUpload#1') {
       deliver(frame(147, replyHeader, pbEncode(CommitUploadResponse, { file_committed: true })));
+      if (fake.closeBeforePublish) { fake.closeBeforePublish = false; setTimeout(() => { socket.readyState = 3; }, 1); } // closes before the publish request can leave
     } else if (code === 7311) {
       fake.publish = pbDecode(PublishFileRequest, body); fake.titles.push(fake.publish.title);
       if (fake.closeOnPublish) { fake.closeOnPublish = false; fake.nextItem++; setTimeout(() => socket.dispatchEvent(new Event('close')), 5); return; } // published, but the answer is lost
       // The reply arrives inside a gzipped batch, after a neighbour whose header cannot be decoded.
       const broken = new Uint8Array([5, 0, 0, 0x80, 1, 0, 0, 0, 0x0f]);
-      const good = frame(7312, replyHeader, pbEncode(PublishFileResponse, { eresult: 1, published_file_id: String(++fake.nextItem) }));
+      const result = fake.publishResult; fake.publishResult = 0; // another result than 1 (OK), without an item
+      const good = frame(7312, replyHeader, pbEncode(PublishFileResponse, result ? { eresult: result } : { eresult: 1, published_file_id: String(++fake.nextItem) }));
       const packed = new Uint8Array(8 + broken.length + good.length), view = new DataView(packed.buffer);
       view.setUint32(0, broken.length, true); packed.set(broken, 4); view.setUint32(4 + broken.length, good.length, true); packed.set(good, 8 + broken.length);
       deliver(frame(1, {}, pbEncode(Multi, { size_unzipped: packed.length, message_body: await gzip(packed) })));
@@ -79,7 +81,9 @@ function installFakeSteam() {
   check('extension loads', !!worker);
   check('built files match src/', require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'build.cjs'), '--check']).status === 0);
   const STUB = '<!doctype html><title>stub</title><body>stub</body>';
-  await context.route('https://steamcommunity.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: STUB,
+  // "twocopies": the page already holds the frame of another installed copy of the extension.
+  await context.route('https://steamcommunity.com/**', route => route.fulfill({ status: 200, contentType: 'text/html',
+    body: route.request().url().includes('twocopies') ? STUB.replace('<body>', '<body><iframe id="artwork-profiles-uploader"></iframe>') : STUB,
     headers: route.request().url().includes('strict') ? { 'Content-Security-Policy': "default-src 'none'; frame-src 'none'; script-src 'none'" } : {} }));
   await context.route('https://evil.example/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: STUB }));
   // A cookie for the storage hosts, to prove it is not sent along with the upload.
@@ -102,7 +106,7 @@ function installFakeSteam() {
     const before = (await logText()).length;
     await ui.locator('input[type=file]').setInputFiles(files.map(f => path.isAbsolute(f) ? f : tmp('files', f)));
     await ui.locator('button', { hasText: 'Upload' }).click();
-    for (let i = 0; i < 400; i++) { const added = (await logText()).slice(before); if (/Stopped\.|Choose between|too long/.test(added) || (added.match(/DONE:/g) || []).length >= expectDone) return added; await page.waitForTimeout(100); }
+    for (let i = 0; i < 400; i++) { const added = (await logText()).slice(before); if (/Stopped\.|Stopped while|Choose between|too long/.test(added) || (added.match(/DONE:/g) || []).length >= expectDone) return added; await page.waitForTimeout(100); }
     return (await logText()).slice(before);
   };
   await page.addScriptTag({ content: CODEC }); await page.evaluate(installFakeSteam);
@@ -198,13 +202,28 @@ function installFakeSteam() {
   await waitFor(async () => /DONE:/.test((await logText()).slice(mark)));
   check('the next file then takes the free part number 2', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2]');
   await page.evaluate(() => { fake.titles = []; fake.closeOnPublish = true; }); log = await run(['1.gif', '2.gif', '10.gif'], 3); await page.waitForTimeout(200);
-  check('a lost answer while publishing says the item may be on Steam', /Stopped while publishing: Steam did not answer/.test(log), log.slice(-120));
+  check('a lost answer while publishing says the item may be on Steam', /Stopped while publishing: it is not known whether Steam made this item/.test(log), log.slice(-120));
   await page.evaluate(() => { window.g_FriendsUIApp.m_CMInterface.m_Socket.readyState = 1; });
   await ui.locator('button.remove').first().click();
   check('removing that file counts it as published', (await ui.locator('ul li').count()) === 2);
   await page.evaluate(() => { fake.titles = []; }); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
   await waitFor(async () => ((await logText()).slice(mark).match(/DONE:/g) || []).length >= 2);
   check('the rest are then numbered 2 and 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2,3]');
+  await page.evaluate(() => { fake.titles = []; fake.closeBeforePublish = true; }); log = await run(['1.gif', '2.gif'], 2); await page.waitForTimeout(200);
+  check('a connection closed before publishing says the file was not published', /FAILED: 1\.gif: the Steam connection is closed/.test(log) && /This file was not published/.test(log) && !/Stopped while publishing/.test(log), log.slice(-160));
+  await page.evaluate(() => { window.g_FriendsUIApp.m_CMInterface.m_Socket.readyState = 1; });
+  await ui.locator('button.remove').first().click();
+  await page.evaluate(() => { fake.titles = []; }); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => /DONE:/.test((await logText()).slice(mark)));
+  check('removing that file does not count it, so the next file takes part 1', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[1]');
+  await page.evaluate(() => { fake.titles = []; fake.publishResult = 16; }); log = await run(['1.gif', '2.gif'], 2); await page.waitForTimeout(200);
+  check('a publish answer of 16 (timeout) says the item may be on Steam', /FAILED: 1\.gif: unclear answer from Steam \(result 16\)/.test(log) && /Stopped while publishing/.test(log), log.slice(-160));
+  await ui.locator('label', { hasText: 'Friends only' }).click(); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click(); await page.waitForTimeout(300);
+  check('after an unclear first part the settings stay locked too', /keep the same title, description, type and visibility/.test((await logText()).slice(mark)) && (await page.evaluate(() => fake.titles.length)) === 1);
+  await ui.locator('label', { hasText: 'Public' }).click(); await ui.locator('button.clear').click();
+  await page.evaluate(() => { fake.titles = []; fake.publishResult = 2; }); log = await run(['1.gif'], 1); await page.waitForTimeout(200);
+  check('a publish answer of 2 (fail) says the file was not published', /FAILED: 1\.gif: Steam did not publish the item \(result 2\)/.test(log) && /This file was not published/.test(log), log.slice(-160));
+  await ui.locator('button.remove').first().click();
   failAt = 2; seen = 0; await run(['1.gif', '2.gif'], 2); failAt = 0; await page.waitForTimeout(200);
   await ui.locator('input[type=file]').setInputFiles([tmp('files', '1.gif')]);
   await page.evaluate(() => { fake.titles = []; }); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
@@ -229,13 +248,35 @@ function installFakeSteam() {
   check('if Steam renames its page parts the error says so', /Steam changed its page; this extension needs an update/.test(log), failure(log));
   await page.evaluate(() => { g_FriendsUIApp.m_CMInterface.m_Session = fake.saved; });
   await page.evaluate(() => { fake.path = null; }); count = received.length;
-  for (const name of ['X-Evil', 'x-amz-copy-source', 'x-ms-blob-public-access', 'x-amz-acl', 'Authorization']) {
+  for (const name of ['X-Evil', 'x-amz-copy-source', 'x-ms-blob-public-access', 'x-amz-acl', 'x-ms-tags', 'x-ms-immutability-policy-mode', 'x-ms-access-tier', 'Authorization']) {
     await page.evaluate(h => { fake.extraHeader = h; }, name); log = await run(['1.gif'], 1);
     check('header refused for Google storage: ' + name, log.includes('header refused: ' + name) && received.length === count, failure(log));
   }
   await page.evaluate(() => { fake.host = 'steamcloudfrankfurt.blob.core.windows.net'; }); log = await run(['1.gif'], 1);
   check('Authorization header reaches Azure storage, and only then', /DONE:/.test(log) && received.length === count + 1 && received.at(-1).auth === 'b', log.slice(-60));
   await page.evaluate(() => { fake.host = null; fake.extraHeader = 'x-goog-meta-test'; });
+
+  // --- two copies of the extension installed in one browser ---
+  check('the panel cannot send data to other addresses (its content policy)', await ui.evaluate(() => fetch('https://evil.example/x', { mode: 'no-cors' }).then(() => 'sent', () => 'blocked')) === 'blocked');
+  await page.addScriptTag({ content: pageSource }); // a second copy of page.js, as another installed copy would add
+  await page.evaluate(() => { fake.sent = []; }); log = await run(['1.gif'], 1);
+  check('with page.js twice in the page, each request is still sent to Steam once', /DONE:/.test(log) && JSON.stringify(await page.evaluate(() => fake.sent)) === '["Cloud.BeginHTTPUpload#1","Cloud.CommitHTTPUpload#1",7311]', JSON.stringify(await page.evaluate(() => fake.sent)));
+  const twin = await context.newPage(); await twin.goto('https://steamcommunity.com/chat/?swu&twocopies');
+  const twinUi = await waitFor(() => twin.frames().find(f => f.url().startsWith('chrome-extension://') && f.url().endsWith('/panel.html#another-copy')));
+  if (twinUi) await twinUi.locator('button', { hasText: 'Upload' }).waitFor();
+  check('another copy\'s frame in the page is noticed: Upload is off and the log says why', !!twinUi && /Two copies of this extension are installed/.test(await twinUi.locator('pre').textContent()) && await twinUi.locator('button', { hasText: 'Upload' }).isDisabled());
+  await twin.close();
+  const lone = await context.newPage(); await lone.goto('https://steamcommunity.com/chat/?swu');
+  await waitFor(() => lone.frames().find(f => f.url().endsWith('/panel.html')));
+  const probe = () => lone.evaluate(() => new Promise(done => {
+    const id = String(Math.random()); setTimeout(() => done('silent'), 1500);
+    addEventListener('message', event => { if (event.data?.from === 'artwork-profiles-uploader/steam' && event.data.id === id) done('answered'); });
+    postMessage({ to: 'artwork-profiles-uploader/steam', id, op: 'commit', args: {} }, location.origin);
+  }));
+  const answeredBefore = await probe();
+  await lone.evaluate(() => document.getElementById('artwork-profiles-uploader').remove()); await lone.waitForTimeout(200);
+  check('when another copy takes the panel\'s place, this copy\'s page.js stops answering', answeredBefore === 'answered' && await probe() === 'silent', answeredBefore);
+  await lone.close();
 
   // --- other options and limits ---
   await ui.locator('label', { hasText: 'Screenshot' }).click(); log = await run(['1.gif'], 1);

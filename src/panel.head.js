@@ -23,7 +23,7 @@
         if (event.source !== window.parent || event.origin !== STEAM || !answer || answer.from !== 'artwork-profiles-uploader/steam' || answer.id !== id) return;
         stop();
         if (answer.ok === true && answer.result !== null && typeof answer.result === 'object') resolve(answer.result);
-        else reject(new Error(String(answer.error || 'unreadable answer from the page')));
+        else reject(Object.assign(new Error(String(answer.error || 'unreadable answer from the page')), { notSent: answer.notSent === true }));
       };
       const timer = setTimeout(() => { stop(); reject(new Error('the Steam page did not answer in 60 seconds')); }, 60000);
       addEventListener('message', onAnswer);
@@ -42,7 +42,7 @@
   const HEADER_ALLOWED = /^(content-type|content-disposition|cache-control|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+|x-ms-[a-z0-9-]+)$/i;
   // Headers that could copy other data, change who may read the file, or redirect: always refused.
   const HEADER_METADATA = /^x-(goog|amz|ms)-meta-/i; // free-form labels on the stored file: harmless whatever their name
-  const HEADER_FORBIDDEN = /(^|-)(acl|grant[a-z-]*|public-access)($|-)|copy|rename|source|redirect|tagging|storage-class|object-lock|encryption|security-token|user-project/i;
+  const HEADER_FORBIDDEN = /(^|-)(acl|grant[a-z-]*|public-access)($|-)|copy|rename|source|redirect|tagging|tags|storage-class|access-tier|object-lock|legal-hold|immutability|encryption|security-token|user-project/i;
   const AZURE_HOST = /\.blob\.core\.windows\.net$/; // Azure signs uploads with an Authorization header instead of the address
 
   // Returns a reason to refuse the upload, or null when it may go out.
