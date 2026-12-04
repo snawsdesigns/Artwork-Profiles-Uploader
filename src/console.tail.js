@@ -4,6 +4,6 @@
   const host = Object.assign(document.createElement('div'), { id: 'artwork-profiles-uploader' });
   const root = host.attachShadow({ mode: 'closed' });
   root.adoptedStyleSheets = [panelSheet()];
-  root.append(buildPanel('position:fixed;top:16px;right:16px;z-index:2147483647;width:400px;max-height:calc(100vh - 32px);overflow:auto;border-radius:8px;border:1px solid #362c34;box-shadow:0 12px 32px rgba(0,0,0,.6);', () => host.remove()));
+  root.append(buildPanel('position:fixed;top:16px;right:16px;z-index:2147483647;width:400px;max-height:calc(100vh - 32px);overflow:auto;border-radius:8px;border:1px solid #34485f;box-shadow:0 12px 32px rgba(5,10,16,.6);', () => host.remove()));
   document.body.append(host);
 })();

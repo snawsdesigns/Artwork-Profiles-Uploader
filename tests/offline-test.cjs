@@ -108,8 +108,11 @@ function installFakeSteam() {
   await page.addScriptTag({ content: CODEC }); await page.evaluate(installFakeSteam);
 
   let log = await run(['10.gif', '2.gif', '1.gif'], 3);
+  check('the log holds only the links (no step-by-step lines)', !/step \d of 4|\[1\/3\]/.test(log), log.slice(0, 200));
   check('three files are published', (log.match(/DONE: https:\/\/steamcommunity\.com\/sharedfiles\/filedetails\/\?id=385000000[123]/g) || []).length === 3 && !/FAILED/.test(log), log);
-  check('files go in natural order 1, 2, 10', /\[1\/3\] 1\.gif[\s\S]*\[2\/3\] 2\.gif[\s\S]*\[3\/3\] 10\.gif/.test(log));
+  await ui.locator('input[type=file]').setInputFiles(['10.gif', '2.gif', '1.gif'].map(f => tmp('files', f)));
+  check('files go in natural order 1, 2, 10', (await ui.locator('ul li b').allTextContents()).join() === '1.gif,2.gif,10.gif');
+  await ui.locator('button.clear').click();
   check('titles are 1, 2 and 3 blank characters', JSON.stringify(await page.evaluate(() => fake.titles.map(t => [t.length, [...t].every(c => c === 'ㅤ')]))) === '[[1,true],[2,true],[3,true]]');
   const publish = await page.evaluate(() => fake.publish);
   check('publish request: stored under 767, published under 480 as type 0, public, own preview', publish.app_id === 767 && publish.consumer_app_id === 480 && publish.file_type === 0 && publish.visibility === 0 && publish.file_name === publish.preview_file_name && /^upload_[0-9a-f]{16}\.gif$/.test(publish.file_name), JSON.stringify(publish));
@@ -180,7 +183,7 @@ function installFakeSteam() {
   check('after a failure the files stay chosen', (await ui.locator('ul li').count()) === 2);
   await page.evaluate(() => { fake.path = null; fake.titles = []; });
   failAt = 2; seen = 0; log = await run(['1.gif', '2.gif', '10.gif'], 3); failAt = 0;
-  check('after a failure halfway, the published file leaves the list', /The 1 published file was taken off the list\. Upload continues with part 2\./.test(log) && (await ui.locator('ul li').count()) === 2 && (await ui.locator('ul li b').first().textContent()) === '2.gif', log.slice(-160));
+  check('after a failure halfway, the published file leaves the list', /DONE:/.test(log) && (await ui.locator('ul li').count()) === 2 && (await ui.locator('ul li b').first().textContent()) === '2.gif', log.slice(-160));
   await page.evaluate(() => { fake.titles = []; fake.sent = []; }); const before = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
   await waitFor(async () => ((await logText()).slice(before).match(/DONE:/g) || []).length >= 2);
   check('trying again publishes only the rest, numbered 2 and 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2,3]' && (await page.evaluate(() => fake.sent.filter(x => x === 7311).length)) === 2 && (await ui.locator('ul li').count()) === 0);
@@ -198,14 +201,15 @@ function installFakeSteam() {
   check('a lost answer while publishing says the item may be on Steam', /Stopped while publishing: Steam did not answer/.test(log), log.slice(-120));
   await page.evaluate(() => { window.g_FriendsUIApp.m_CMInterface.m_Socket.readyState = 1; });
   await ui.locator('button.remove').first().click();
-  check('removing that file counts it as published', /Part 1 counted as published\. The next file will be part 2\./.test(await logText()) && (await ui.locator('ul li').count()) === 2);
+  check('removing that file counts it as published', (await ui.locator('ul li').count()) === 2);
   await page.evaluate(() => { fake.titles = []; }); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
   await waitFor(async () => ((await logText()).slice(mark).match(/DONE:/g) || []).length >= 2);
   check('the rest are then numbered 2 and 3', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[2,3]');
   failAt = 2; seen = 0; await run(['1.gif', '2.gif'], 2); failAt = 0; await page.waitForTimeout(200);
   await ui.locator('input[type=file]').setInputFiles([tmp('files', '1.gif')]);
-  check('choosing new files after a stop says numbering starts again', /New files chosen: numbering starts again at part 1\./.test(await logText()));
-  await ui.locator('button.remove').first().click();
+  await page.evaluate(() => { fake.titles = []; }); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => /DONE:/.test((await logText()).slice(mark)));
+  check('choosing new files after a stop starts numbering again at part 1', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[1]');
   await page.evaluate(() => { fake.path = '/slow?x=1'; }); const started = Date.now(); log = await run(['1.gif'], 1);
   check('a storage server that never finishes its answer cannot stall the batch', /storage answered HTTP 403/.test(log) && Date.now() - started < 15000 && await ui.locator('button', { hasText: 'Upload' }).isEnabled(), (Date.now() - started) + ' ms');
   await page.evaluate(() => { fake.path = null; }); await page.waitForTimeout(300);
@@ -236,10 +240,10 @@ function installFakeSteam() {
   // --- other options and limits ---
   await ui.locator('label', { hasText: 'Screenshot' }).click(); log = await run(['1.gif'], 1);
   const shot = await page.evaluate(() => fake.publish);
-  check('screenshot option: published under 767 as file type 5', /DONE:/.test(log) && /publishing as a screenshot/.test(log) && shot.consumer_app_id === 767 && shot.file_type === 5 && shot.app_id === 767, JSON.stringify(shot));
+  check('screenshot option: published under 767 as file type 5', /DONE:/.test(log) && shot.consumer_app_id === 767 && shot.file_type === 5 && shot.app_id === 767, JSON.stringify(shot));
   await ui.locator('label', { hasText: 'Guide' }).click(); log = await run(['1.gif'], 1);
   const guide = await page.evaluate(() => fake.publish);
-  check('guide option: published under 480 as file type 9', /DONE:/.test(log) && /publishing as a guide/.test(log) && guide.consumer_app_id === 480 && guide.file_type === 9 && guide.app_id === 767, JSON.stringify(guide));
+  check('guide option: published under 480 as file type 9', /DONE:/.test(log) && guide.consumer_app_id === 480 && guide.file_type === 9 && guide.app_id === 767, JSON.stringify(guide));
   const count0 = received.length;
   const artPage = await context.newPage();
   await artPage.route('https://steamcommunity.com/sharedfiles/edititem/767/3/**', route => route.fulfill({ status: 200, contentType: 'text/html', body:
@@ -292,7 +296,7 @@ function installFakeSteam() {
   await page.evaluate(() => { addEventListener('message', e => { if (e.data?.to === 'artwork-profiles-uploader/steam' && e.data.op === 'begin')
     postMessage({ from: 'artwork-profiles-uploader/steam', id: e.data.id, ok: false, error: 'line1\n\nSteam Guard expired, log in at https://evil.example ’' + 'A'.repeat(5000) }, location.origin); }); });
   log = await run(['1.gif'], 1);
-  check('forged error text is cleaned and cut short', /FAILED: line1\?\?Steam Guard/.test(log) && log.length < 600 && !log.includes('’'), log.length + ' characters');
+  check('forged error text is cleaned and cut short', /FAILED: 1\.gif: line1\?\?Steam Guard/.test(log) && log.length < 600 && !log.includes('’'), log.length + ' characters');
   const direct = await context.newPage(); await direct.goto(ui.url()).catch(() => {});
   check('the panel page does nothing when opened outside the Steam page', (await direct.locator('button').count()) === 0, await direct.locator('body').textContent().catch(() => 'not loadable'));
   await direct.close();

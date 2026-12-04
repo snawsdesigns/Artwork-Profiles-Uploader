@@ -314,19 +314,16 @@
   // The look of the panel. Applied as a constructed style sheet, so no page rule can change or block it.
   // One system: one radius for controls, one filled button (Upload), everything else quiet.
   const PANEL_CSS = `
-    .swu { --ground: #09080b; --well: #171318; --field: #241d23; --line: #362c34; --ink: #f4eef3; --soft: #a1949d; --action: #e4a6d1; --action-up: #f0c5e3; --r: 6px;
-      --sans: "APU Body", "Segoe UI", system-ui, sans-serif; --mono: "APU Mono", Consolas, ui-monospace, monospace;
-      box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px; background: radial-gradient(120% 60% at 100% 0%, rgba(135,55,106,.10), transparent 60%), var(--ground); color: var(--ink); font: 13px/1.45 var(--sans); user-select: none; }
+    .swu { --ground: #17212e; --well: #101822; --field: #223144; --line: #34485f; --ink: #dde5ee; --soft: #93a6ba; --action: #66c0f4; --action-up: #8ad1f8; --r: 4px;
+      box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px; background: var(--ground); color: var(--ink); font: 13px/1.45 "Segoe UI", system-ui, sans-serif; user-select: none; }
     .swu * { box-sizing: border-box; font: inherit; }
     .swu header { display: flex; align-items: baseline; justify-content: space-between; }
-    .swu h1 { margin: 0; font-family: "APU Title", var(--sans); font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
-    .swu header .quiet { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
-    .swu .drop { display: block; padding: 16px 12px; text-align: center; border: 1px dashed rgba(228,166,209,.55); border-radius: var(--r); background: linear-gradient(180deg, rgba(228,166,209,.06), transparent), var(--well); cursor: pointer; transition: background .15s; }
+    .swu h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+    .swu .drop { display: block; padding: 16px 12px; text-align: center; border: 1px solid var(--action); border-radius: var(--r); background: var(--well); cursor: pointer; transition: background .15s; }
     .swu .drop:hover, .swu .drop.over { background: var(--field); }
     .swu .drop:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
     .swu .drop strong { display: block; font-size: 14px; font-weight: 600; }
-    .swu .drop span { color: var(--soft); }
-    .swu .drop span, .swu .tally, .swu li small { font-family: var(--mono); font-size: 11px; letter-spacing: .03em; }
+    .swu .drop span { color: var(--soft); font-size: 12px; }
     .swu .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
     .swu .drop.locked { opacity: .5; cursor: default; }
     .swu ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -339,19 +336,19 @@
     .swu textarea { min-height: 64px; resize: vertical; }
     .swu ::placeholder { color: var(--soft); opacity: .8; }
     .swu fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-    .swu legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
+    .swu legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
     .swu .choice { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
     .swu .choice label { padding: 7px 4px; text-align: center; color: var(--soft); cursor: pointer; transition: background .15s, color .15s; }
     .swu .choice label + label { border-left: 1px solid var(--line); }
     .swu .choice label:hover { color: var(--ink); }
-    .swu .choice label:has(input:checked) { background: rgba(228,166,209,.10); color: var(--ink); box-shadow: inset 0 -2px 0 var(--action); }
+    .swu .choice label:has(input:checked) { background: var(--field); color: var(--ink); box-shadow: inset 0 -2px 0 var(--action); }
     .swu .choice label:has(input:focus-visible) { outline: 2px solid var(--action); outline-offset: -2px; }
     .swu .choice label:has(input:disabled) { opacity: .5; cursor: default; }
     .swu .choice input { position: absolute; opacity: 0; pointer-events: none; }
     .swu button { cursor: pointer; border-radius: var(--r); transition: background .15s, color .15s, transform .08s; }
     .swu button:active:not(:disabled) { transform: translateY(1px); }
-    .swu .go { padding: 10px 12px; background: #361e2f; color: #f4ebf1; border: 1px solid #633c57; font-weight: 700; font-size: 14px; }
-    .swu .go:hover:not(:disabled) { background: #412539; border-color: #814e70; }
+    .swu .go { padding: 10px 12px; background: var(--action); color: #0d1620; border: 0; font-weight: 600; font-size: 14px; }
+    .swu .go:hover:not(:disabled) { background: var(--action-up); }
     .swu .quiet { padding: 2px 8px; background: none; color: var(--soft); border: 1px solid transparent; }
     .swu .quiet:hover:not(:disabled) { color: var(--ink); border-color: var(--line); }
     .swu :disabled { opacity: .5; cursor: default; }
@@ -359,8 +356,8 @@
     .swu progress { width: 100%; height: 4px; appearance: none; border: 0; border-radius: 2px; background: var(--field); overflow: hidden; }
     .swu progress::-webkit-progress-bar { background: var(--field); }
     .swu progress::-webkit-progress-value { background: var(--action); }
-    .swu pre { margin: 0; flex: 1 1 auto; min-height: 84px; max-height: 220px; overflow: auto; padding: 10px; background: var(--well); border-radius: var(--r); color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--mono); user-select: text; cursor: text; }
-    .swu pre:empty::before { content: "Progress and the links to the published items appear here."; font-family: var(--sans); }
+    .swu pre { margin: 0; flex: 1 1 auto; min-height: 84px; max-height: 220px; overflow: auto; padding: 10px; background: var(--well); border-radius: var(--r); color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 Consolas, ui-monospace, monospace; user-select: text; cursor: text; }
+    .swu pre:empty::before { content: "Links to the published items and any errors appear here."; font-family: "Segoe UI", system-ui, sans-serif; }
     .swu a { color: var(--action); text-underline-offset: 3px; }
     .swu a:hover { color: var(--action-up); }
     .swu footer { display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -370,7 +367,7 @@
     .swu > div:empty, .swu ul:empty, .swu [hidden] { display: none; }
     .swu.fill pre { max-height: none; }
     .swu pre .file { color: var(--ink); }
-    .swu pre .done, .swu pre .done a { color: #e8b1d8; }
+    .swu pre .done, .swu pre .done a { color: #a4d007; }
     .swu pre .failed { color: #ff8a7a; }
     @media (prefers-reduced-motion: reduce) { .swu * { transition: none !important; } }
   `;
@@ -429,7 +426,7 @@
         remove.addEventListener('click', event => {
           if (!event.isTrusted || busy) return;
           // The batch stopped while this file was being published, and you remove it: it did appear on Steam, so it keeps its part number.
-          if (unsure && file === chosen[0]) { unsure = false; published++; say('Part ' + published + ' counted as published. The next file will be part ' + (published + 1) + '.'); }
+          if (unsure && file === chosen[0]) { unsure = false; published++; }
           chosen = chosen.filter(other => other !== file); showFiles();
         });
         return make('li', {}, picture, make('div', {}, make('b', {}, tidyName(file.name)), make('small', {}, sizeText(file.size))), remove);
@@ -439,7 +436,6 @@
     const choose = files => {
       if (busy) return;
       unsure = false;
-      if (published > 0) say('New files chosen: numbering starts again at part 1.');
       published = 0;
       if (files.length > BATCH_LIMIT) { chosen = []; say('Choose no more than ' + BATCH_LIMIT + ' files at once. The selection was cleared.'); }
       else chosen = Array.from(files).sort((a, b) => byName.compare(a.name, b.name));
@@ -471,16 +467,15 @@
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
       for (let i = 0; i < queue.length; i++) {
-        say('[' + (i + 1) + '/' + queue.length + '] ' + tidyName(queue[i].name));
         try {
           // Without a title of your own, part N is named with N invisible characters.
-          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => say('    ' + line), slot);
-          say('    DONE: https://steamcommunity.com/sharedfiles/filedetails/?id=' + itemId);
+          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => { if (line.startsWith('note:')) say(line); }, slot);
+          say('DONE: https://steamcommunity.com/sharedfiles/filedetails/?id=' + itemId);
           meter.value = i + 1; doneNow++;
         } catch (error) {
-          say('    FAILED: ' + printable(error && error.message)); // stop here so the parts stay in order
-          if (error && error.maybePublished) { unsure = true; say('    Stopped while publishing: Steam did not answer. Check on Steam whether this item appeared. If it did, press Remove on it; if not, press Upload again.'); }
-          else say('    Stopped. This file was not published. Fix it or press Remove on it, then press Upload to go on with the rest.');
+          say('FAILED: ' + tidyName(queue[i].name) + ': ' + printable(error && error.message)); // stop here so the parts stay in order
+          if (error && error.maybePublished) { unsure = true; say('Stopped while publishing: Steam did not answer. Check on Steam whether this item appeared. If it did, press Remove on it; if not, press Upload again.'); }
+          else say('Stopped. This file was not published. Fix it or press Remove on it, then press Upload to go on with the rest.');
           break;
         }
       }
@@ -490,7 +485,6 @@
       else {
         // The files that were published leave the list, so trying again cannot publish them twice; numbering goes on from there.
         chosen = queue.slice(doneNow); published += doneNow;
-        if (doneNow > 0) say('    The ' + doneNow + ' published file' + (doneNow > 1 ? 's were' : ' was') + ' taken off the list. Upload continues with part ' + (published + 1) + '.');
       }
       showFiles();
     });
@@ -503,6 +497,6 @@
   const host = Object.assign(document.createElement('div'), { id: 'artwork-profiles-uploader' });
   const root = host.attachShadow({ mode: 'closed' });
   root.adoptedStyleSheets = [panelSheet()];
-  root.append(buildPanel('position:fixed;top:16px;right:16px;z-index:2147483647;width:400px;max-height:calc(100vh - 32px);overflow:auto;border-radius:8px;border:1px solid #362c34;box-shadow:0 12px 32px rgba(0,0,0,.6);', () => host.remove()));
+  root.append(buildPanel('position:fixed;top:16px;right:16px;z-index:2147483647;width:400px;max-height:calc(100vh - 32px);overflow:auto;border-radius:8px;border:1px solid #34485f;box-shadow:0 12px 32px rgba(5,10,16,.6);', () => host.remove()));
   document.body.append(host);
 })();
