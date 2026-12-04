@@ -62,6 +62,10 @@ Known limits (not fixed):
 
 Found a problem? Please open an issue.
 
+## Privacy
+
+The extension has no servers of its own, collects nothing and stores nothing. Full policy: [store/PRIVACY.md](store/PRIVACY.md).
+
 ## Tests
 
 `node tests/offline-test.cjs` runs the extension and the console variant in a real Chromium against a fake Steam page and a fake storage server on 127.0.0.1. It needs Node, Playwright with Chromium, and `openssl`. It does not cover the real Steam servers.

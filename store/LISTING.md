@@ -78,4 +78,4 @@ The host permissions for *.storage.googleapis.com, *.amazonaws.com and *.blob.co
 - I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
 - I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
-**Privacy policy URL:** the public address where `store/PRIVACY.md` is published (see the publishing instructions).
+**Privacy policy URL:** https://github.com/snawsdesigns/Artwork-Profiles-Uploader/blob/main/store/PRIVACY.md

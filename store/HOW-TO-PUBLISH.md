@@ -18,11 +18,11 @@ All texts for the form fields are in `store/LISTING.md`; the pictures are in `st
 
 ## Step 2. A public privacy policy link
 
-The store needs a link that anyone can open. The text is ready in `store/PRIVACY.md`. Options:
+The store needs a link that anyone can open. The policy is `store/PRIVACY.md` in the public repository:
 
-- **Your own site (easiest).** Make a page on snawsdesigns.com, for example `/privacy-artwork-uploader`, and paste the text of `PRIVACY.md` into it.
-- **GitHub.** Make the repository public (Settings → General → Danger Zone → Change visibility). The link is then `https://github.com/snawsdesigns/Artwork-Profiles-Uploader/blob/main/store/PRIVACY.md`. While the repository is private, nobody else can open it.
-- **Google Docs.** Paste the text into a document and share it as "Anyone with the link".
+https://github.com/snawsdesigns/Artwork-Profiles-Uploader/blob/main/store/PRIVACY.md
+
+Before you submit, open it in an incognito window to make sure it loads.
 
 ## Step 3. Upload the package
 
