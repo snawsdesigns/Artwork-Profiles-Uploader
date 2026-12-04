@@ -38,4 +38,4 @@ Artwork Profiles Uploader is an unofficial tool. It is not made, endorsed or sup
 
 ## Contact
 
-Questions about this policy: https://www.snawsdesigns.com or https://discord.gg/ArtworkProfiles
+Questions about this policy: https://discord.gg/ArtworkProfiles or https://github.com/snawsdesigns
