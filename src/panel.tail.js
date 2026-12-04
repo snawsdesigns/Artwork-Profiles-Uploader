@@ -1,5 +1,7 @@
 
   document.body.style.cssText = 'margin:0;background:#17212e';
+  // No scroll bar: when the panel is taller than the frame (a stretched description box), the wheel still scrolls it.
+  document.documentElement.style.scrollbarWidth = 'none';
   document.adoptedStyleSheets = [panelSheet()];
   // The frame has a fixed size (a size that followed the content would tell the Steam page how many files are chosen),
   // so the log stretches to fill whatever room is left.

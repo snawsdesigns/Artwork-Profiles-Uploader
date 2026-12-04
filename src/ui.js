@@ -76,7 +76,7 @@
     .swu li small { color: var(--soft); font-size: 12px; }
     .swu .tally { display: flex; justify-content: space-between; align-items: center; color: var(--soft); font-size: 12px; }
     .swu input[type=text], .swu textarea { width: 100%; padding: 8px 10px; background: var(--well); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); user-select: text; }
-    .swu textarea { min-height: 64px; resize: vertical; }
+    .swu textarea { min-height: 64px; max-height: 240px; resize: vertical; }
     .swu ::placeholder { color: var(--soft); opacity: .8; }
     .swu fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
     .swu legend { padding: 0; margin-bottom: 6px; font-weight: 600; }

@@ -333,7 +333,7 @@
     .swu li small { color: var(--soft); font-size: 12px; }
     .swu .tally { display: flex; justify-content: space-between; align-items: center; color: var(--soft); font-size: 12px; }
     .swu input[type=text], .swu textarea { width: 100%; padding: 8px 10px; background: var(--well); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); user-select: text; }
-    .swu textarea { min-height: 64px; resize: vertical; }
+    .swu textarea { min-height: 64px; max-height: 240px; resize: vertical; }
     .swu ::placeholder { color: var(--soft); opacity: .8; }
     .swu fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
     .swu legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
@@ -497,6 +497,6 @@
   const host = Object.assign(document.createElement('div'), { id: 'artwork-profiles-uploader' });
   const root = host.attachShadow({ mode: 'closed' });
   root.adoptedStyleSheets = [panelSheet()];
-  root.append(buildPanel('position:fixed;top:16px;right:16px;z-index:2147483647;width:400px;max-height:calc(100vh - 32px);overflow:auto;border-radius:8px;border:2px solid rgba(102,192,244,.7);box-shadow:0 0 16px rgba(102,192,244,.35),0 0 56px rgba(40,140,230,.25),0 12px 32px rgba(5,10,16,.6);', () => host.remove()));
+  root.append(buildPanel('position:fixed;top:16px;right:16px;z-index:2147483647;width:400px;max-height:calc(100vh - 32px);overflow:auto;scrollbar-width:none;border-radius:8px;border:2px solid rgba(102,192,244,.7);box-shadow:0 0 16px rgba(102,192,244,.35),0 0 56px rgba(40,140,230,.25),0 12px 32px rgba(5,10,16,.6);', () => host.remove()));
   document.body.append(host);
 })();
