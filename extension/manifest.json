@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "Artwork Profiles Uploader",
+  "version": "8.0",
+  "minimum_chrome_version": "111",
+  "description": "Publishes images for Steam profile showcases: Workshop, Screenshot, Guide and long Artwork",
+  "host_permissions": [
+    "https://*.storage.googleapis.com/*",
+    "https://*.amazonaws.com/*",
+    "https://*.blob.core.windows.net/*"
+  ],
+  "action": {
+    "default_title": "Open Artwork Profiles Uploader",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "background": {
+    "service_worker": "bg.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://steamcommunity.com/chat/*"
+      ],
+      "js": [
+        "frame.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://steamcommunity.com/chat/*"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://steamcommunity.com/sharedfiles/edititem/767/3*"
+      ],
+      "js": [
+        "artwork.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel.html"
+      ],
+      "matches": [
+        "https://steamcommunity.com/*"
+      ]
+    }
+  ],
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}
