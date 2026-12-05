@@ -40,6 +40,10 @@ function installFakeSteam() {
       const host = fake.host || (fake.flip++ % 2 ? 'steamcloud-dub.s3.dualstack.eu-west-1.amazonaws.com' : 'steamcloud-eu-ams.storage.googleapis.com');
       deliver(frame(147, replyHeader, pbEncode(BeginUploadResponse, { url_host: host, url_path: fake.path || '/ugc/' + header.jobid_source + '?X-Goog-Signature=abc&x=1', use_https: true,
         request_headers: [{ name: 'Content-Type', value: 'image/gif' }, { name: 'Content-Length', value: '999' }, { name: fake.extraHeader, value: 'b' }] })));
+    } else if (header.target_job_name === 'PublishedFile.Update#1') {
+      (fake.updates ||= []).push(pbDecode(UpdateRequest, body));
+      const result = fake.updateResult; fake.updateResult = 0; // another result than 1 (OK) once, when set
+      deliver(frame(147, { jobid_target: header.jobid_source, eresult: result || 1 }, new Uint8Array(0)));
     } else if (header.target_job_name === 'Cloud.CommitHTTPUpload#1') {
       deliver(frame(147, replyHeader, pbEncode(CommitUploadResponse, { file_committed: true })));
       if (fake.closeBeforePublish) { fake.closeBeforePublish = false; setTimeout(() => { socket.readyState = 3; }, 1); } // closes before the publish request can leave
@@ -151,6 +155,8 @@ function installFakeSteam() {
     out.badName = await ask({ op: 'begin', args: { size: 10, sha: 'a'.repeat(40), name: '../../evil.exe' } });
     out.badSize = await ask({ op: 'begin', args: { size: 2 ** 40, sha: 'a'.repeat(40), name: 'upload_0123456789abcdef.gif' } });
     out.badOp = await ask({ op: 'constructor', args: {} });
+    out.badResize = await ask({ op: 'resize', args: { itemId: '0x1f' } });
+    out.badResizeNumber = await ask({ op: 'resize', args: { itemId: 3850000001 } });
     out.sentAfterBad = fake.sent.length;
     postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, location.origin);
     const frameEl = document.getElementById('artwork-profiles-uploader');
@@ -160,7 +166,7 @@ function installFakeSteam() {
     out.frameStillThere = !!document.getElementById('artwork-profiles-uploader');
     return out;
   });
-  check('page.js refuses requests the uploader itself would never make', forged.badVisibility.ok === false && forged.badName.ok === false && forged.badSize.ok === false && forged.badOp.timeout === true && forged.sentAfterBad === 0, JSON.stringify(forged).slice(0, 140));
+  check('page.js refuses requests the uploader itself would never make', forged.badVisibility.ok === false && forged.badName.ok === false && forged.badSize.ok === false && forged.badOp.timeout === true && forged.badResize.ok === false && forged.badResizeNumber.ok === false && forged.sentAfterBad === 0, JSON.stringify(forged).slice(0, 140));
   check('page scripts cannot close the panel (even with a made-up message event) or make the extension upload anything', forged.frameStillThere && received.length === count);
   const evil = await context.newPage(); await evil.goto('https://evil.example/');
   await page.evaluate(() => { fake.sent = []; });
@@ -315,12 +321,23 @@ function installFakeSteam() {
   await lone.close();
 
   // --- other options and limits ---
+  await page.evaluate(() => { fake.updates = []; fake.sent = []; });
   await ui.locator('label', { hasText: 'Screenshot' }).click(); log = await run(['1.gif'], 1);
   const shot = await page.evaluate(() => fake.publish);
   check('screenshot option: published under 767 as file type 5', /DONE:/.test(log) && shot.consumer_app_id === 767 && shot.file_type === 5 && shot.app_id === 767, JSON.stringify(shot));
+  const shotId = (/filedetails\/\?id=([0-9]+)/.exec(log) || [])[1], updates = await page.evaluate(() => fake.updates);
+  check('screenshot option: afterwards the size is set to 1000 by 1 for that item, and nothing else is sent',
+    updates.length === 1 && updates[0].publishedfileid === shotId && updates[0].image_width === 1000 && updates[0].image_height === 1 && updates[0].appid === 767
+    && JSON.stringify(await page.evaluate(() => fake.sent)) === '["Cloud.BeginHTTPUpload#1","Cloud.CommitHTTPUpload#1",7311,"PublishedFile.Update#1"]', JSON.stringify(updates));
+  await page.evaluate(() => { fake.updateResult = 15; fake.titles = []; }); log = await run(['1.gif', '2.gif'], 2);
+  check('a refused size change is noted but the screenshot counts as published and the batch goes on',
+    /note: item [0-9]+ was published, but Steam did not set the long screenshot size: \(result 15: access denied\)/.test(log) && (log.match(/DONE:/g) || []).length === 2 && !/FAILED|Stopped/.test(log)
+    && JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[1,2]', log.slice(-300));
+  await page.evaluate(() => { fake.updates = []; });
   await ui.locator('label', { hasText: 'Guide' }).click(); log = await run(['1.gif'], 1);
   const guide = await page.evaluate(() => fake.publish);
   check('guide option: published under 480 as file type 9', /DONE:/.test(log) && guide.consumer_app_id === 480 && guide.file_type === 9 && guide.app_id === 767, JSON.stringify(guide));
+  check('only screenshots get the size change (not guides or Workshop items)', (await page.evaluate(() => fake.updates.length)) === 0);
   const count0 = received.length;
   const artPage = await context.newPage();
   await artPage.route('https://steamcommunity.com/sharedfiles/edititem/767/3/**', route => route.fulfill({ status: 200, contentType: 'text/html', body:

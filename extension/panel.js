@@ -181,6 +181,12 @@
       throw Object.assign(new Error((unclear ? 'unclear answer from Steam ' : 'Steam did not publish the item ') + result(published.eresult)), { maybePublished: unclear });
     }
     if (published.needsAgreement === true) say('note: Steam keeps the item hidden until you accept the Workshop agreement (open the item page)');
+    if (destination === 'screenshot') {
+      // "Long image" for screenshots: Steam is asked to record the size as 1000 by 1. The item is on Steam already,
+      // so whatever happens here it counts as published (stopping would invite a second copy); a refusal is only noted.
+      const why = await steam('resize', { itemId: published.itemId }, signal).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
+      if (why) say('note: item ' + published.itemId + ' was published, but Steam did not set the long screenshot size: ' + why);
+    }
     return published.itemId;
   }
 

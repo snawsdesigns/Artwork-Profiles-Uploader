@@ -33,6 +33,9 @@
     title: [5, 'string'], description: [6, 'string'], workshop_file: [9, 'bool'], visibility: [10, 'int'], file_type: [11, 'uint'],
   };
   const PublishFileResponse = { eresult: [1, 'int'], published_file_id: [2, 'fixed64'], needs_workshop_legal_agreement_acceptance: [3, 'bool'] };
+  // Changes the size Steam records for a published item (steammessages_publishedfile.steamclient.proto). Only the fields used here;
+  // fields left out are not sent, so Steam keeps their current values.
+  const UpdateRequest = { appid: [1, 'uint'], publishedfileid: [2, 'fixed64'], image_width: [15, 'uint'], image_height: [16, 'uint'] };
   const EMSG = { Multi: 1, ServiceMethodCallFromClient: 151, ClientUCMPublishFile: 7311, ClientUCMPublishFileResponse: 7312 };
   const PROTO_FLAG = 0x80000000;
 
@@ -193,7 +196,7 @@
   const expect = (condition, what) => { if (!condition) throw notSent('refused: unexpected ' + what); };
   const checkFile = (sha, name) => { expect(typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha), 'checksum'); expect(typeof name === 'string' && /^upload_[0-9a-f]{16}\.(gif|png|jpg)$/.test(name), 'file name'); };
 
-  // The three things this code ever asks Steam to do.
+  // The four things this code ever asks Steam to do.
   const steamOps = {
     async begin({ size, sha, name }) {
       checkFile(sha, name); expect(Number.isInteger(size) && size > 0 && size <= 5 * 1024 * 1024, 'size');
@@ -216,6 +219,14 @@
       });
       const r = pbDecode(PublishFileResponse, reply.body);
       return { isPublishReply: reply.code === EMSG.ClientUCMPublishFileResponse, eresult: r.eresult ?? 0, itemId: r.published_file_id || '', needsAgreement: r.needs_workshop_legal_agreement_acceptance === true };
+    },
+    // "Long image" for screenshots: the Screenshot Showcase sizes an item by the width and height Steam recorded for it,
+    // not by the image, so after publishing they are set to 1000 by 1 (what the old console snippet sent with the form).
+    // Only the item id comes from the request; the sizes are fixed here.
+    async resize({ itemId }) {
+      expect(typeof itemId === 'string' && /^[1-9][0-9]{4,19}$/.test(itemId), 'item id');
+      const reply = await callService('PublishedFile.Update#1', UpdateRequest, { appid: CLOUD_APP, publishedfileid: itemId, image_width: 1000, image_height: 1 });
+      return { eresult: reply.eresult };
     },
   };
 
@@ -359,6 +370,12 @@
       throw Object.assign(new Error((unclear ? 'unclear answer from Steam ' : 'Steam did not publish the item ') + result(published.eresult)), { maybePublished: unclear });
     }
     if (published.needsAgreement === true) say('note: Steam keeps the item hidden until you accept the Workshop agreement (open the item page)');
+    if (destination === 'screenshot') {
+      // "Long image" for screenshots: Steam is asked to record the size as 1000 by 1. The item is on Steam already,
+      // so whatever happens here it counts as published (stopping would invite a second copy); a refusal is only noted.
+      const why = await steam('resize', { itemId: published.itemId }, signal).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
+      if (why) say('note: item ' + published.itemId + ' was published, but Steam did not set the long screenshot size: ' + why);
+    }
     return published.itemId;
   }
 
