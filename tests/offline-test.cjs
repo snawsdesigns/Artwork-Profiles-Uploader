@@ -15,6 +15,10 @@ for (const name of ['1.gif', '2.gif', '10.gif']) fs.writeFileSync(tmp('files', n
 fs.writeFileSync(tmp('files', 'notes.txt'), 'x');
 fs.writeFileSync(tmp('files', 'big.gif'), Buffer.alloc(5 * 1024 * 1024 + 1));
 fs.mkdirSync(tmp('many')); for (let i = 1; i <= 43; i++) fs.writeFileSync(tmp('many', i + '.gif'), GIF);
+// Access to the storage hosts is an optional permission, granted in a Chrome prompt that a test cannot click.
+// Most checks use a copy whose manifest grants it up front; the real manifest is checked at the end.
+const GRANTED = tmp('granted-extension'); fs.cpSync(EXT, GRANTED, { recursive: true });
+{ const m = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')); m.host_permissions = m.optional_host_permissions; fs.writeFileSync(path.join(GRANTED, 'manifest.json'), JSON.stringify(m)); }
 
 // The message codec is taken from page.js so that the fake Steam speaks the same format.
 const pageSource = fs.readFileSync(path.join(EXT, 'page.js'), 'utf8');
@@ -82,7 +86,7 @@ function installFakeSteam() {
   const results = [];
   const check = (name, pass, detail = '') => { results.push(!!pass); console.log((pass ? 'ok    ' : 'FAIL  ') + name + (detail ? '   [' + String(detail).replace(/\s+/g, ' ').slice(0, 150) + ']' : '')); };
   const context = await chromium.launchPersistentContext(tmp('profile'), { channel: 'chromium', headless: true, acceptDownloads: true, args: [
-    `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--ignore-certificate-errors', '--no-proxy-server',
+    `--disable-extensions-except=${GRANTED}`, `--load-extension=${GRANTED}`, '--ignore-certificate-errors', '--no-proxy-server',
     '--host-resolver-rules=MAP *.storage.googleapis.com 127.0.0.1:8443, MAP *.amazonaws.com 127.0.0.1:8443, MAP *.windows.net 127.0.0.1:8443, MAP * ~NOTFOUND'] });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
   check('extension loads', !!worker);
@@ -448,7 +452,24 @@ function installFakeSteam() {
   for (let i = 0; i < 100 && !/DONE:|FAILED/.test(await panel2.text('pre')); i++) await page2.waitForTimeout(100);
   check('console: published after you confirm', /DONE: https:\/\/steamcommunity\.com\/sharedfiles\/filedetails\/\?id=3850000001/.test(await panel2.text('pre')), await panel2.text('pre'));
 
-  await context.close(); storage.close();
+  await context.close();
+
+  // ---------- the real manifest: storage access is asked for on the first Upload, not at install ----------
+  const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+  check('install asks for no storage hosts (they are optional permissions)', !manifest.host_permissions && !manifest.permissions && JSON.stringify(manifest.optional_host_permissions) === JSON.stringify(['https://*.storage.googleapis.com/*', 'https://*.amazonaws.com/*', 'https://*.blob.core.windows.net/*']));
+  const fresh = await chromium.launchPersistentContext(tmp('profile-fresh'), { channel: 'chromium', headless: true, args: [
+    `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  await fresh.route('https://steamcommunity.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: STUB }));
+  const freshPage = await fresh.newPage(); await freshPage.goto('https://steamcommunity.com/chat/?swu');
+  const freshUi = await waitFor(() => freshPage.frames().find(f => f.url().startsWith('chrome-extension://') && f.url().endsWith('/panel.html')));
+  await freshUi.locator('button', { hasText: 'Upload' }).waitFor();
+  check('a fresh install does not have the storage permission yet', await freshUi.evaluate(() => chrome.permissions.contains({ origins: ['https://*.amazonaws.com/*'] })) === false);
+  await freshPage.evaluate(() => { window.requests = 0; addEventListener('message', event => { if (event.data?.to === 'artwork-profiles-uploader/steam') window.requests++; }); });
+  await freshUi.locator('input[type=file]').setInputFiles([tmp('files', '1.gif')]);
+  await freshUi.locator('button', { hasText: 'Upload' }).click(); await freshPage.waitForTimeout(800);
+  await freshUi.locator('button', { hasText: 'Upload' }).click(); await freshPage.waitForTimeout(800);
+  check('Upload first opens Chrome\'s permission prompt and sends nothing while it is open, even if clicked again', await freshPage.evaluate(() => window.requests) === 0 && !/DONE|FAILED|needs Chrome's permission/.test(await freshUi.locator('pre').textContent()));
+  await fresh.close(); storage.close();
   console.log(results.filter(Boolean).length + '/' + results.length + ' checks passed');
   process.exitCode = results.every(Boolean) ? 0 : 1;
 })().catch(error => { console.error('CRASH', error); process.exit(2); });

@@ -154,7 +154,7 @@
   `;
 
   // Builds the panel. The caller decides where it is shown and what Close does.
-  function buildPanel(frameStyle, onClose, refusal = '') {
+  function buildPanel(frameStyle, onClose, refusal = '', askAccess = null) {
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     const group = (name, legend, options) => {
       const inputs = options.map(([value], i) => make('input', { type: 'radio', name, value, checked: i === 0 }));
@@ -193,7 +193,7 @@
     };
 
     // The chosen files, in the order they will be published.
-    let chosen = [], busy = false;
+    let chosen = [], busy = false, asking = false; // asking: Chrome's permission prompt is open
     let published = 0; // how many parts of the current selection are already on Steam (after a batch that stopped halfway)
     let settings = ''; // the title, description, type and visibility the stopped batch used
     let unsure = false; // the batch stopped while publishing, so the first file left may be on Steam already
@@ -242,7 +242,7 @@
       cancel.disabled = true; cancel.textContent = 'Cancelling'; controller.abort();
     });
     start.addEventListener('click', async event => {
-      if (!event.isTrusted || busy || refusal) return; // a real click or key press only
+      if (!event.isTrusted || busy || asking || refusal) return; // a real click or key press only
       const queue = chosen.slice();
       if (queue.length === 0 || queue.length > BATCH_LIMIT) return say('Choose between 1 and ' + BATCH_LIMIT + ' files.');
       const ownTitle = title.value.trim(), ownDescription = description.value.trim();
@@ -252,6 +252,14 @@
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
       if ((published > 0 || unsure) && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
+      if (askAccess) {
+        // Access to Steam's storage is asked for only when it is needed. Chrome shows its prompt the first time;
+        // once allowed, this returns at once. Nothing above awaits, so this still counts as part of the click.
+        asking = true;
+        let allowed = false;
+        try { allowed = await askAccess(); } finally { asking = false; }
+        if (!allowed) return say("Upload needs Chrome's permission to send your files to Steam's storage (Google Cloud, Amazon S3 or Microsoft Azure, whichever Steam picks). Press Upload again and choose Allow.");
+      }
       settings = now; unsure = false;
       controller = new AbortController();
       setBusy(true); // nothing can be changed while the batch runs

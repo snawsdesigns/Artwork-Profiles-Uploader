@@ -16,12 +16,13 @@ Publish long GIF, PNG and JPG art to your Steam profile showcases in a few click
 
 ★ What it does
 • Upload up to 5 images at once (GIF, PNG or JPG, up to 5 MB each)
-• Choose the showcase: Workshop, Screenshot or Guide
+• Choose the showcase: Workshop, Screenshot or Guide (screenshots are set to the long size automatically)
 • Choose who sees it: Public, Friends only or Hidden
 • Optional title and description. Leave the title empty for an invisible one
 • Files are uploaded in name order (1.gif, 2.gif, 3.gif), so split artwork lines up
 • GIFs are sent as long images automatically; the file on your disk is not changed
 • A clickable link to every published item appears in the log
+• Cancel a running batch at any time; clear messages explain any Steam error
 • If a batch stops, fix or remove the file and continue where it stopped
 
 ★ Long Artwork showcase
@@ -32,6 +33,9 @@ The "Artwork Showcase Upload" button opens Steam's own artwork upload page. The 
 2. Click the extension icon. Steam Chat opens with the uploader panel.
 3. Drop your images, pick the showcase and visibility.
 4. Press Upload. Nothing is uploaded until you do.
+
+★ About Chrome's permission prompt
+On your first upload, Chrome asks to allow access to Google Cloud, Amazon and Microsoft Azure storage. That is where Steam keeps uploaded files: Steam gives the extension one storage address per file, and the image goes straight there. Chrome can only name these services as whole domains, so the prompt sounds broader than it is. The extension sends only the image you chose, only to Steam's own storage addresses, and reads nothing else.
 
 ★ Privacy and open source
 • No servers of its own, no analytics, no tracking, nothing stored
@@ -74,7 +78,7 @@ Uploads images that the user chooses to the user's own Steam profile showcases (
 ```
 Content scripts run only on Steam Chat (steamcommunity.com/chat/) and on Steam's artwork upload page (steamcommunity.com/sharedfiles/edititem/767/3). On Steam Chat they show the uploader panel and send the upload requests through the Steam connection the page already has. On the artwork page they set the hidden image size fields of Steam's own form and change the last byte of the GIF or PNG the user chooses there; Steam's own form then sends it when the user presses Save.
 
-The host permissions for *.storage.googleapis.com, *.amazonaws.com and *.blob.core.windows.net are needed to send the chosen image to the Steam Cloud storage address that Steam returns for each file. Steam picks one of these storage providers per upload, so all three are needed. The extension checks that the address has the form of a Steam Cloud storage name (steamcloud-...) and refuses any other address.
+The optional host permissions for *.storage.googleapis.com, *.amazonaws.com and *.blob.core.windows.net are requested only when the user first presses Upload, not at install. They are needed to send the chosen image to the Steam Cloud storage address that Steam returns for each file. Steam picks one of these storage providers per upload, so all three are needed. The extension checks that the address has the form of a Steam Cloud storage name (steamcloud-...) and refuses any other address.
 ```
 
 **Are you using remote code?** No, I am not using remote code.

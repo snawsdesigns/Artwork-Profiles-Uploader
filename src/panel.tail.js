@@ -8,7 +8,11 @@
     ? 'Two copies of this extension are installed in this browser, so each file would be published twice. Keep one: remove the other in chrome://extensions, then reload this page.' : '';
   // The frame has a fixed size (a size that followed the content would tell the Steam page how many files are chosen),
   // so the log stretches to fill whatever room is left.
-  const panel = buildPanel('min-height:100vh;', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM), twoCopies);
+  // The storage hosts are optional permissions, asked for on the first Upload rather than at install.
+  // Already allowed: Chrome answers true without showing anything.
+  const STORAGE_ORIGINS = ['https://*.storage.googleapis.com/*', 'https://*.amazonaws.com/*', 'https://*.blob.core.windows.net/*'];
+  const askAccess = () => chrome.permissions.request({ origins: STORAGE_ORIGINS }).catch(() => false);
+  const panel = buildPanel('min-height:100vh;', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM), twoCopies, askAccess);
   panel.classList.add('fill');
   document.body.append(panel);
   // A file dropped beside the drop box must not make the browser open it in place of the panel.

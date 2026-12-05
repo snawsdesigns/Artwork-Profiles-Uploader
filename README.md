@@ -61,7 +61,7 @@ Known limits (not fixed):
 - Only Google storage has been seen working end to end on real Steam (Amsterdam). Steam has also returned Amazon (Dublin) and Azure (Frankfurt) addresses; uploads to those are unconfirmed. For Azure the extension passes on the `Authorization` header Steam supplies, and only to Azure hosts.
 - The storage server sees the extension's ID in the `Origin` header of the upload.
 - A stopped batch is remembered only while the uploader tab stays open. After a reload, choosing the same files starts again at part 1, so remove the parts that are already on Steam first.
-- The Chrome host permissions are broader than the code's own checks (`*.storage.googleapis.com`, `*.amazonaws.com`, `*.blob.core.windows.net`), because Chrome match patterns cannot express the name shape.
+- The Chrome host permissions are broader than the code's own checks (`*.storage.googleapis.com`, `*.amazonaws.com`, `*.blob.core.windows.net`), because Chrome match patterns cannot express the name shape. They are optional: Chrome asks for them on the first **Upload**, not at install. If you decline, nothing is sent; press Upload again to be asked again.
 
 Found a problem? Please open an issue.
 

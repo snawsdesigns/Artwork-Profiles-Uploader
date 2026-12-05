@@ -113,7 +113,7 @@
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
-  const VERSION = '8.18'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
+  const VERSION = '8.19'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
 
   // Steam answers with a result number (EResult). The common ones are explained; the number stays in the text for support.
   const RESULTS = {
@@ -261,7 +261,7 @@
   `;
 
   // Builds the panel. The caller decides where it is shown and what Close does.
-  function buildPanel(frameStyle, onClose, refusal = '') {
+  function buildPanel(frameStyle, onClose, refusal = '', askAccess = null) {
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     const group = (name, legend, options) => {
       const inputs = options.map(([value], i) => make('input', { type: 'radio', name, value, checked: i === 0 }));
@@ -300,7 +300,7 @@
     };
 
     // The chosen files, in the order they will be published.
-    let chosen = [], busy = false;
+    let chosen = [], busy = false, asking = false; // asking: Chrome's permission prompt is open
     let published = 0; // how many parts of the current selection are already on Steam (after a batch that stopped halfway)
     let settings = ''; // the title, description, type and visibility the stopped batch used
     let unsure = false; // the batch stopped while publishing, so the first file left may be on Steam already
@@ -349,7 +349,7 @@
       cancel.disabled = true; cancel.textContent = 'Cancelling'; controller.abort();
     });
     start.addEventListener('click', async event => {
-      if (!event.isTrusted || busy || refusal) return; // a real click or key press only
+      if (!event.isTrusted || busy || asking || refusal) return; // a real click or key press only
       const queue = chosen.slice();
       if (queue.length === 0 || queue.length > BATCH_LIMIT) return say('Choose between 1 and ' + BATCH_LIMIT + ' files.');
       const ownTitle = title.value.trim(), ownDescription = description.value.trim();
@@ -359,6 +359,14 @@
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
       if ((published > 0 || unsure) && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
+      if (askAccess) {
+        // Access to Steam's storage is asked for only when it is needed. Chrome shows its prompt the first time;
+        // once allowed, this returns at once. Nothing above awaits, so this still counts as part of the click.
+        asking = true;
+        let allowed = false;
+        try { allowed = await askAccess(); } finally { asking = false; }
+        if (!allowed) return say("Upload needs Chrome's permission to send your files to Steam's storage (Google Cloud, Amazon S3 or Microsoft Azure, whichever Steam picks). Press Upload again and choose Allow.");
+      }
       settings = now; unsure = false;
       controller = new AbortController();
       setBusy(true); // nothing can be changed while the batch runs
@@ -404,7 +412,11 @@
     ? 'Two copies of this extension are installed in this browser, so each file would be published twice. Keep one: remove the other in chrome://extensions, then reload this page.' : '';
   // The frame has a fixed size (a size that followed the content would tell the Steam page how many files are chosen),
   // so the log stretches to fill whatever room is left.
-  const panel = buildPanel('min-height:100vh;', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM), twoCopies);
+  // The storage hosts are optional permissions, asked for on the first Upload rather than at install.
+  // Already allowed: Chrome answers true without showing anything.
+  const STORAGE_ORIGINS = ['https://*.storage.googleapis.com/*', 'https://*.amazonaws.com/*', 'https://*.blob.core.windows.net/*'];
+  const askAccess = () => chrome.permissions.request({ origins: STORAGE_ORIGINS }).catch(() => false);
+  const panel = buildPanel('min-height:100vh;', () => window.parent.postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, STEAM), twoCopies, askAccess);
   panel.classList.add('fill');
   document.body.append(panel);
   // A file dropped beside the drop box must not make the browser open it in place of the panel.
