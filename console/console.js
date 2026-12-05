@@ -302,7 +302,7 @@
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
-  const VERSION = '8.16'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
+  const VERSION = '8.17'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
 
   // Steam answers with a result number (EResult). The common ones are explained; the number stays in the text for support.
   const RESULTS = {
