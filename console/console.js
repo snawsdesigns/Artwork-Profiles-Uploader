@@ -196,6 +196,8 @@
   const expect = (condition, what) => { if (!condition) throw notSent('refused: unexpected ' + what); };
   const checkFile = (sha, name) => { expect(typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha), 'checksum'); expect(typeof name === 'string' && /^upload_[0-9a-f]{16}\.(gif|png|jpg)$/.test(name), 'file name'); };
 
+  // Items published through this page, the only ones resize may change.
+  const publishedHere = new Set();
   // The four things this code ever asks Steam to do.
   const steamOps = {
     async begin({ size, sha, name }) {
@@ -218,13 +220,15 @@
         title, description, workshop_file: false, visibility, file_type: DESTINATIONS[destination].file_type,
       });
       const r = pbDecode(PublishFileResponse, reply.body);
+      if (reply.code === EMSG.ClientUCMPublishFileResponse && r.eresult === 1 && r.published_file_id) publishedHere.add(r.published_file_id);
       return { isPublishReply: reply.code === EMSG.ClientUCMPublishFileResponse, eresult: r.eresult ?? 0, itemId: r.published_file_id || '', needsAgreement: r.needs_workshop_legal_agreement_acceptance === true };
     },
     // "Long image" for screenshots: the Screenshot Showcase sizes an item by the width and height Steam recorded for it,
     // not by the image, so after publishing they are set to 1000 by 1 (what the old console snippet sent with the form).
     // Only the item id comes from the request; the sizes are fixed here.
     async resize({ itemId }) {
-      expect(typeof itemId === 'string' && /^[1-9][0-9]{4,19}$/.test(itemId), 'item id');
+      expect(typeof itemId === 'string' && /^[1-9][0-9]{4,19}$/.test(itemId) && BigInt(itemId) < 2n ** 64n, 'item id');
+      expect(publishedHere.has(itemId), 'item id (not published here)'); // only items this page has just published
       const reply = await callService('PublishedFile.Update#1', UpdateRequest, { appid: CLOUD_APP, publishedfileid: itemId, image_width: 1000, image_height: 1 });
       return { eresult: reply.eresult };
     },
@@ -302,7 +306,7 @@
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
-  const VERSION = '8.17'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
+  const VERSION = '8.18'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
 
   // Steam answers with a result number (EResult). The common ones are explained; the number stays in the text for support.
   const RESULTS = {
@@ -341,7 +345,10 @@
     const name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
 
     say('step 1 of 4: asking Steam where to put the file');
-    const begin = await steam('begin', { size: data.length, sha, name }, signal);
+    let begin;
+    // A Cancel after the request left: Steam may have opened the upload, so it is told the upload was abandoned (not waited for).
+    try { begin = await steam('begin', { size: data.length, sha, name }, signal); }
+    catch (error) { if (error && error.cancelled && !error.notSent) steam('commit', { sha, name, ok: false }).catch(() => {}); throw error; }
     if (begin.eresult !== 1) throw new Error('Steam Cloud refused the file ' + result(begin.eresult));
     try {
       const target = checkTarget(begin);
@@ -373,7 +380,8 @@
     if (destination === 'screenshot') {
       // "Long image" for screenshots: Steam is asked to record the size as 1000 by 1. The item is on Steam already,
       // so whatever happens here it counts as published (stopping would invite a second copy); a refusal is only noted.
-      const why = await steam('resize', { itemId: published.itemId }, signal).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
+      // Not tied to Cancel: a cancelled resize could not say whether the size was set. It takes a moment; Cancel then stops the rest.
+      const why = await steam('resize', { itemId: published.itemId }).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
       if (why) say('note: item ' + published.itemId + ' was published, but Steam did not set the long screenshot size: ' + why);
     }
     return published.itemId;

@@ -37,6 +37,7 @@ function installFakeSteam() {
     fake.sent.push(header.target_job_name || code);
     deliver(frame(5, { jobid_target: '999' }, new Uint8Array([10, 3, 1, 2, 3]))); // unrelated traffic that must be ignored
     if (header.target_job_name === 'Cloud.BeginHTTPUpload#1') {
+      if (fake.holdBegin) return; // the answer never comes, so Cancel can be tried while it is awaited
       const host = fake.host || (fake.flip++ % 2 ? 'steamcloud-dub.s3.dualstack.eu-west-1.amazonaws.com' : 'steamcloud-eu-ams.storage.googleapis.com');
       deliver(frame(147, replyHeader, pbEncode(BeginUploadResponse, { url_host: host, url_path: fake.path || '/ugc/' + header.jobid_source + '?X-Goog-Signature=abc&x=1', use_https: true,
         request_headers: [{ name: 'Content-Type', value: 'image/gif' }, { name: 'Content-Length', value: '999' }, { name: fake.extraHeader, value: 'b' }] })));
@@ -157,6 +158,8 @@ function installFakeSteam() {
     out.badOp = await ask({ op: 'constructor', args: {} });
     out.badResize = await ask({ op: 'resize', args: { itemId: '0x1f' } });
     out.badResizeNumber = await ask({ op: 'resize', args: { itemId: 3850000001 } });
+    out.badResizeOther = await ask({ op: 'resize', args: { itemId: '12345678901' } }); // well-formed, but published elsewhere
+    out.badResizeHuge = await ask({ op: 'resize', args: { itemId: '99999999999999999999' } });
     out.sentAfterBad = fake.sent.length;
     postMessage({ to: 'artwork-profiles-uploader/frame', op: 'close' }, location.origin);
     const frameEl = document.getElementById('artwork-profiles-uploader');
@@ -166,7 +169,7 @@ function installFakeSteam() {
     out.frameStillThere = !!document.getElementById('artwork-profiles-uploader');
     return out;
   });
-  check('page.js refuses requests the uploader itself would never make', forged.badVisibility.ok === false && forged.badName.ok === false && forged.badSize.ok === false && forged.badOp.timeout === true && forged.badResize.ok === false && forged.badResizeNumber.ok === false && forged.sentAfterBad === 0, JSON.stringify(forged).slice(0, 140));
+  check('page.js refuses requests the uploader itself would never make', forged.badVisibility.ok === false && forged.badName.ok === false && forged.badSize.ok === false && forged.badOp.timeout === true && forged.badResize.ok === false && forged.badResizeNumber.ok === false && forged.badResizeOther.ok === false && forged.badResizeHuge.ok === false && forged.sentAfterBad === 0, JSON.stringify(forged).slice(0, 140));
   check('page scripts cannot close the panel (even with a made-up message event) or make the extension upload anything', forged.frameStillThere && received.length === count);
   const evil = await context.newPage(); await evil.goto('https://evil.example/');
   await page.evaluate(() => { fake.sent = []; });
@@ -263,6 +266,14 @@ function installFakeSteam() {
   await waitFor(async () => /Stopped while publishing/.test((await logText()).slice(mark)));
   log = (await logText()).slice(mark);
   check('Cancel while waiting for the publish answer says the item may be on Steam', /Cancelled while sending 1\.gif\./.test(log) && /Stopped while publishing: it is not known whether Steam made this item/.test(log), log.slice(-200));
+  await page.evaluate(() => { fake.holdPublish = false; fake.holdBegin = true; fake.sent = []; }); await ui.locator('button.clear').click(); mark = (await logText()).length;
+  await ui.locator('input[type=file]').setInputFiles(['1.gif', '2.gif'].map(f => tmp('files', f))); await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => page.evaluate(() => fake.sent.includes('Cloud.BeginHTTPUpload#1')));
+  await cancelButton.click();
+  await waitFor(async () => page.evaluate(() => fake.sent.includes('Cloud.CommitHTTPUpload#1')));
+  check('Cancel while waiting for Steam to open the upload says not published and tells Steam the upload was abandoned',
+    /This file was not published/.test((await logText()).slice(mark)) && JSON.stringify(await page.evaluate(() => fake.sent)) === '["Cloud.BeginHTTPUpload#1","Cloud.CommitHTTPUpload#1"]', JSON.stringify(await page.evaluate(() => fake.sent)));
+  await page.evaluate(() => { fake.holdBegin = false; });
   await page.evaluate(() => { fake.holdPublish = false; }); await ui.locator('button.clear').click(); await page.waitForTimeout(200);
 
   // --- version and Azure headers ---

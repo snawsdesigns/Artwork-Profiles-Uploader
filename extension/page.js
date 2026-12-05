@@ -192,6 +192,8 @@
   const expect = (condition, what) => { if (!condition) throw notSent('refused: unexpected ' + what); };
   const checkFile = (sha, name) => { expect(typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha), 'checksum'); expect(typeof name === 'string' && /^upload_[0-9a-f]{16}\.(gif|png|jpg)$/.test(name), 'file name'); };
 
+  // Items published through this page, the only ones resize may change.
+  const publishedHere = new Set();
   // The four things this code ever asks Steam to do.
   const steamOps = {
     async begin({ size, sha, name }) {
@@ -214,13 +216,15 @@
         title, description, workshop_file: false, visibility, file_type: DESTINATIONS[destination].file_type,
       });
       const r = pbDecode(PublishFileResponse, reply.body);
+      if (reply.code === EMSG.ClientUCMPublishFileResponse && r.eresult === 1 && r.published_file_id) publishedHere.add(r.published_file_id);
       return { isPublishReply: reply.code === EMSG.ClientUCMPublishFileResponse, eresult: r.eresult ?? 0, itemId: r.published_file_id || '', needsAgreement: r.needs_workshop_legal_agreement_acceptance === true };
     },
     // "Long image" for screenshots: the Screenshot Showcase sizes an item by the width and height Steam recorded for it,
     // not by the image, so after publishing they are set to 1000 by 1 (what the old console snippet sent with the form).
     // Only the item id comes from the request; the sizes are fixed here.
     async resize({ itemId }) {
-      expect(typeof itemId === 'string' && /^[1-9][0-9]{4,19}$/.test(itemId), 'item id');
+      expect(typeof itemId === 'string' && /^[1-9][0-9]{4,19}$/.test(itemId) && BigInt(itemId) < 2n ** 64n, 'item id');
+      expect(publishedHere.has(itemId), 'item id (not published here)'); // only items this page has just published
       const reply = await callService('PublishedFile.Update#1', UpdateRequest, { appid: CLOUD_APP, publishedfileid: itemId, image_width: 1000, image_height: 1 });
       return { eresult: reply.eresult };
     },

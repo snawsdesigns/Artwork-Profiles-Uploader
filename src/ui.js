@@ -45,7 +45,10 @@
     const name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
 
     say('step 1 of 4: asking Steam where to put the file');
-    const begin = await steam('begin', { size: data.length, sha, name }, signal);
+    let begin;
+    // A Cancel after the request left: Steam may have opened the upload, so it is told the upload was abandoned (not waited for).
+    try { begin = await steam('begin', { size: data.length, sha, name }, signal); }
+    catch (error) { if (error && error.cancelled && !error.notSent) steam('commit', { sha, name, ok: false }).catch(() => {}); throw error; }
     if (begin.eresult !== 1) throw new Error('Steam Cloud refused the file ' + result(begin.eresult));
     try {
       const target = checkTarget(begin);
@@ -77,7 +80,8 @@
     if (destination === 'screenshot') {
       // "Long image" for screenshots: Steam is asked to record the size as 1000 by 1. The item is on Steam already,
       // so whatever happens here it counts as published (stopping would invite a second copy); a refusal is only noted.
-      const why = await steam('resize', { itemId: published.itemId }, signal).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
+      // Not tied to Cancel: a cancelled resize could not say whether the size was set. It takes a moment; Cancel then stops the rest.
+      const why = await steam('resize', { itemId: published.itemId }).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
       if (why) say('note: item ' + published.itemId + ' was published, but Steam did not set the long screenshot size: ' + why);
     }
     return published.itemId;
