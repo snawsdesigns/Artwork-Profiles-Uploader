@@ -80,7 +80,7 @@ The message layouts, field numbers and message codes used here are public: they 
 ## Credits
 
 - **snaws** — created the safe upload method
-- **Mastermind** — bug hunting
+- **Mastermind** — help with the code, bug hunting
 - **Sim** — help with the code
 - **n1t** — found the idea for the new upload method
 
