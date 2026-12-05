@@ -20,7 +20,7 @@ Two things are done to every upload: the last byte of a GIF is changed from `3B`
 | `extension/bg.js` | One line: the toolbar button opens Steam Chat with the uploader. |
 | `extension/frame.js` | Puts the panel into the Steam page as a frame and passes messages between the panel and `page.js`. |
 | `extension/panel.html`, `panel.js` | The panel. It is a page of the extension itself, so scripts in the Steam page cannot read or click it. It reads the files, checks the upload address and headers, and does the PUT. |
-| `extension/page.js` | Runs in the Steam page. Encodes and sends the three Steam requests; never sees file contents. Refuses requests the uploader itself would never make. |
+| `extension/page.js` | Runs in the Steam page. Encodes and sends the four Steam requests; never sees file contents. Refuses requests the uploader itself would never make. |
 | `extension/artwork.js` | Runs only on Steam's own artwork upload page. Sets the hidden size fields to 1000 × 1 (the long artwork trick from the Steam guides). The file is sent by Steam's own form; this script sends nothing. |
 | `console/artwork.js` | The same trick as a snippet to paste into DevTools, without the extension. |
 | `console/console.js` | Variant without an extension: paste into DevTools; step 2 is done by hand with `curl.exe` in **PowerShell**. |

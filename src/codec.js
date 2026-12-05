@@ -20,6 +20,9 @@
     title: [5, 'string'], description: [6, 'string'], workshop_file: [9, 'bool'], visibility: [10, 'int'], file_type: [11, 'uint'],
   };
   const PublishFileResponse = { eresult: [1, 'int'], published_file_id: [2, 'fixed64'], needs_workshop_legal_agreement_acceptance: [3, 'bool'] };
+  // Changes the size Steam records for a published item (steammessages_publishedfile.steamclient.proto). Only the fields used here;
+  // fields left out are not sent, so Steam keeps their current values.
+  const UpdateRequest = { appid: [1, 'uint'], publishedfileid: [2, 'fixed64'], image_width: [15, 'uint'], image_height: [16, 'uint'] };
   const EMSG = { Multi: 1, ServiceMethodCallFromClient: 151, ClientUCMPublishFile: 7311, ClientUCMPublishFileResponse: 7312 };
   const PROTO_FLAG = 0x80000000;
 

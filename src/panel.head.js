@@ -14,10 +14,13 @@
 
   // Asks the Steam page (page.js, through frame.js) to talk to Steam. The answer comes from the page,
   // so every field is checked by the caller.
-  function steam(op, args) {
+  // Cancel (signal) stops the waiting only: a request that already left may still be carried out by Steam.
+  function steam(op, args, signal) {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(cancelledError(false));
       const id = crypto.randomUUID();
-      const stop = () => { clearTimeout(timer); removeEventListener('message', onAnswer); };
+      const onCancel = () => { stop(); reject(cancelledError(true)); };
+      const stop = () => { clearTimeout(timer); removeEventListener('message', onAnswer); signal?.removeEventListener('abort', onCancel); };
       const onAnswer = event => {
         const answer = event.data;
         if (event.source !== window.parent || event.origin !== STEAM || !answer || answer.from !== 'artwork-profiles-uploader/steam' || answer.id !== id) return;
@@ -26,34 +29,20 @@
         else reject(Object.assign(new Error(String(answer.error || 'unreadable answer from the page')), { notSent: answer.notSent === true }));
       };
       const timer = setTimeout(() => { stop(); reject(new Error('the Steam page did not answer in 60 seconds')); }, 60000);
-      addEventListener('message', onAnswer);
+      addEventListener('message', onAnswer); signal?.addEventListener('abort', onCancel);
       window.parent.postMessage({ to: 'artwork-profiles-uploader/steam', id, op, args }, STEAM);
     });
   }
 
-  // Allowed destinations: names of the shape Steam uses for its storage (Google, Amazon, Azure).
-  // Valve publishes no list of regions, so the shape of the name is checked rather than an exact list.
-  // Limit: anyone can register a name of this shape (see the note at the top of this file).
-  const STORAGE_HOSTS = [
-    /^steamcloud-[a-z0-9-]+\.storage\.googleapis\.com$/,
-    /^steamcloud-[a-z0-9-]+\.s3(\.dualstack)?\.[a-z]{2}(-[a-z]+)+-[0-9]\.amazonaws\.com$/,
-    /^steamcloud[a-z0-9]+\.blob\.core\.windows\.net$/,
-  ];
-  const HEADER_ALLOWED = /^(content-type|content-disposition|cache-control|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+|x-ms-[a-z0-9-]+)$/i;
-  // Headers that could copy other data, change who may read the file, or redirect: always refused.
-  const HEADER_METADATA = /^x-(goog|amz|ms)-meta-/i; // free-form labels on the stored file: harmless whatever their name
-  const HEADER_FORBIDDEN = /(^|-)(acl|grant[a-z-]*|public-access)($|-)|copy|rename|source|redirect|tagging|tags|storage-class|access-tier|object-lock|legal-hold|immutability|encryption|security-token|user-project/i;
-  const AZURE_HOST = /\.blob\.core\.windows\.net$/; // Azure signs uploads with an Authorization header instead of the address
-
+  // Allowed destinations and headers: see storage.js.
   // Returns a reason to refuse the upload, or null when it may go out.
   function reasonToRefuse(target, headers, data) {
-    if (target.protocol !== 'https:' || target.port || target.username || target.password || !STORAGE_HOSTS.some(shape => shape.test(target.hostname))) return 'destination refused: ' + target.hostname;
+    if (target.protocol !== 'https:' || target.port || target.username || target.password || !storageAllowed(target.hostname)) return 'destination refused: ' + target.hostname;
     if (!(data instanceof Uint8Array) || data.length === 0 || data.length > 5 * 1024 * 1024) return 'file refused';
     if (!Array.isArray(headers) || headers.length > 20) return 'headers refused';
     for (const pair of headers) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') return 'headers refused';
-      const allowed = HEADER_ALLOWED.test(pair[0]) || (/^authorization$/i.test(pair[0]) && AZURE_HOST.test(target.hostname));
-      if (!allowed || (!HEADER_METADATA.test(pair[0]) && HEADER_FORBIDDEN.test(pair[0])) || pair[1].length > 2000) return 'header refused: ' + pair[0].slice(0, 60);
+      if (!headerAllowed(target.hostname, pair[0]) || pair[1].length > 2000) return 'header refused: ' + pair[0].slice(0, 60);
     }
     return null;
   }
@@ -71,12 +60,19 @@
     return new TextDecoder().decode(await new Blob(parts).slice(0, limit).arrayBuffer());
   }
 
-  async function put(url, headers, data) {
+  // name and slot are used by the console variant's put() only.
+  async function put(url, headers, data, name, slot, signal) {
     const target = new URL(url), refusal = reasonToRefuse(target, headers, data);
     if (refusal) throw new Error(refusal);
+    if (signal?.aborted) throw cancelledError(false);
+    // One signal for both the time limit and Cancel (AbortSignal.any needs Chrome 116; the manifest allows 111).
+    const stop = new AbortController(), onCancel = () => stop.abort();
+    const timer = setTimeout(() => stop.abort(new DOMException('signal timed out', 'TimeoutError')), 300000);
+    signal?.addEventListener('abort', onCancel);
     let response;
-    try { response = await fetch(target.href, { method: 'PUT', headers, body: data, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(300000) }); }
-    catch (error) { throw new Error('upload failed: ' + (error && error.message)); }
+    try { response = await fetch(target.href, { method: 'PUT', headers, body: data, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: stop.signal }); }
+    catch (error) { throw signal?.aborted ? cancelledError(true) : new Error('upload failed: ' + (error && error.message)); }
+    finally { clearTimeout(timer); signal?.removeEventListener('abort', onCancel); }
     if (!response.ok) {
       // Show the start of the storage server's own explanation; the log cleans the text before printing it.
       const reason = (await firstBytes(response, 4096)).replace(/\s+/g, ' ').trim().slice(0, 200);

@@ -33,6 +33,9 @@
     title: [5, 'string'], description: [6, 'string'], workshop_file: [9, 'bool'], visibility: [10, 'int'], file_type: [11, 'uint'],
   };
   const PublishFileResponse = { eresult: [1, 'int'], published_file_id: [2, 'fixed64'], needs_workshop_legal_agreement_acceptance: [3, 'bool'] };
+  // Changes the size Steam records for a published item (steammessages_publishedfile.steamclient.proto). Only the fields used here;
+  // fields left out are not sent, so Steam keeps their current values.
+  const UpdateRequest = { appid: [1, 'uint'], publishedfileid: [2, 'fixed64'], image_width: [15, 'uint'], image_height: [16, 'uint'] };
   const EMSG = { Multi: 1, ServiceMethodCallFromClient: 151, ClientUCMPublishFile: 7311, ClientUCMPublishFileResponse: 7312 };
   const PROTO_FLAG = 0x80000000;
 
@@ -193,7 +196,7 @@
   const expect = (condition, what) => { if (!condition) throw notSent('refused: unexpected ' + what); };
   const checkFile = (sha, name) => { expect(typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha), 'checksum'); expect(typeof name === 'string' && /^upload_[0-9a-f]{16}\.(gif|png|jpg)$/.test(name), 'file name'); };
 
-  // The three things this code ever asks Steam to do.
+  // The four things this code ever asks Steam to do.
   const steamOps = {
     async begin({ size, sha, name }) {
       checkFile(sha, name); expect(Number.isInteger(size) && size > 0 && size <= 5 * 1024 * 1024, 'size');
@@ -217,30 +220,62 @@
       const r = pbDecode(PublishFileResponse, reply.body);
       return { isPublishReply: reply.code === EMSG.ClientUCMPublishFileResponse, eresult: r.eresult ?? 0, itemId: r.published_file_id || '', needsAgreement: r.needs_workshop_legal_agreement_acceptance === true };
     },
+    // "Long image" for screenshots: the Screenshot Showcase sizes an item by the width and height Steam recorded for it,
+    // not by the image, so after publishing they are set to 1000 by 1 (what the old console snippet sent with the form).
+    // Only the item id comes from the request; the sizes are fixed here.
+    async resize({ itemId }) {
+      expect(typeof itemId === 'string' && /^[1-9][0-9]{4,19}$/.test(itemId), 'item id');
+      const reply = await callService('PublishedFile.Update#1', UpdateRequest, { appid: CLOUD_APP, publishedfileid: itemId, image_width: 1000, image_height: 1 });
+      return { eresult: reply.eresult };
+    },
   };
 
-  const steam = (op, args) => steamOps[op](args);
-
-  // Names Steam's storage is known to use (Google, Amazon, Azure). No command is produced for anything else.
+  // ===== Where the file may be sent =====
+  // Shared by the panel and the console variant, so the two cannot drift apart.
+  // Names of the shape Steam uses for its storage (Google, Amazon, Azure). Valve publishes no list and the names
+  // differ by region, so the shape of the name is checked. Each shape takes every name seen in real Steam answers
+  // and logs: steamcloud-us-west1, steamcloud-us-east1, steamcloud-eu-ams, steamcloud-eu-fra and steamcloud-ugc
+  // (Google), steamcloud-us-east (Amazon), steamcloudsyd2, steamcloudams2, steamcloudsweden and steamcloudugc (Azure).
+  // Limit: anyone can register a name of this shape (see the note at the top of panel.js).
   const STORAGE_HOSTS = [
-    /^steamcloud-[a-z0-9-]+\.storage\.googleapis\.com$/,
-    /^steamcloud-[a-z0-9-]+\.s3(\.dualstack)?\.[a-z]{2}(-[a-z]+)+-[0-9]\.amazonaws\.com$/,
-    /^steamcloud[a-z0-9]+\.blob\.core\.windows\.net$/,
+    /^steamcloud-[a-z]+(-[a-z]+)*[0-9]?\.storage\.googleapis\.com$/,
+    /^steamcloud-[a-z]+(-[a-z]+)*[0-9]?\.s3(\.dualstack)?\.[a-z]{2}(-[a-z]+)+-[0-9]\.amazonaws\.com$/,
+    /^steamcloud[a-z]{3,12}[0-9]?\.blob\.core\.windows\.net$/,
   ];
-  const HEADER_ALLOWED = /^(content-type|content-disposition|cache-control|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+|x-ms-[a-z0-9-]+)$/i;
-  const HEADER_METADATA = /^x-(goog|amz|ms)-meta-/i; // free-form labels on the stored file: harmless whatever their name
-  const HEADER_FORBIDDEN = /(^|-)(acl|grant[a-z-]*|public-access)($|-)|copy|rename|source|redirect|tagging|storage-class|object-lock|encryption|security-token|user-project/i;
-  const AZURE_HOST = /\.blob\.core\.windows\.net$/; // Azure signs uploads with an Authorization header instead of the address
+  const AZURE_HOST = /\.blob\.core\.windows\.net$/;
+  // Azure: exactly the headers Steam was seen to ask for (Azure signs uploads with an Authorization header instead of the address).
+  const AZURE_HEADERS = /^(authorization|content-type|content-disposition|x-ms-blob-content-disposition|x-ms-blob-type|x-ms-date|x-ms-version)$/i;
+  // Google and Amazon: no real list has been captured yet, so known kinds of header are allowed and risky ones refused.
+  const HEADER_ALLOWED = /^(content-type|content-disposition|cache-control|x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+)$/i;
+  // Headers that could copy other data, change who may read the file, or redirect: always refused.
+  const HEADER_FORBIDDEN = /(^|-)(acl|grant[a-z-]*|public-access)($|-)|copy|rename|source|redirect|tagging|tags|storage-class|access-tier|object-lock|legal-hold|immutability|encryption|security-token|user-project/i;
+  const HEADER_METADATA = /^x-(goog|amz|ms)-meta-[a-z0-9-]+$/i; // free-form labels on the stored file: harmless whatever their name
+  const storageAllowed = hostname => STORAGE_HOSTS.some(shape => shape.test(hostname));
+  const headerAllowed = (hostname, name) => AZURE_HOST.test(hostname)
+    ? AZURE_HEADERS.test(name) || /^x-ms-meta-[a-z0-9-]+$/i.test(name)
+    : (HEADER_METADATA.test(name) && !/^x-ms-/i.test(name)) || (HEADER_ALLOWED.test(name) && !HEADER_FORBIDDEN.test(name));
+
+  // Cancel (signal) stops the waiting only: a request that already left may still be carried out by Steam.
+  const steam = (op, args, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(cancelledError(false));
+    const onCancel = () => reject(cancelledError(true));
+    signal?.addEventListener('abort', onCancel);
+    steamOps[op](args).then(resolve, reject).finally(() => signal?.removeEventListener('abort', onCancel));
+  });
+
+  // Names Steam's storage is known to use, and the headers it may ask for: see storage.js. No command is produced for anything else.
   // Only plain characters may reach the command line, so nothing in it can end the quotes or add an argument.
   // The backslash is refused because Windows PowerShell 5 mishandles one at the end of a quoted argument.
   const plainText = text => text.length <= 2000 && /^[\x20-\x7e]*$/.test(text) && !/['"`$;|<>\\^\[\]{}]/.test(text);
   const plainValue = text => plainText(text) && !/[&%]/.test(text); // header values: stricter than the address, which needs & and %
 
   // Step 2 by hand: save the exact bytes to Downloads and show the command that sends them.
-  function put(url, headers, data, name, slot) {
+  function put(url, headers, data, name, slot, signal) {
     return new Promise((resolve, reject) => {
-      if (!STORAGE_HOSTS.some(shape => shape.test(new URL(url).hostname))) return reject(new Error('destination refused: ' + new URL(url).hostname));
-      if (!plainText(url) || headers.some(([n, v]) => !(HEADER_ALLOWED.test(n) || (/^authorization$/i.test(n) && AZURE_HOST.test(new URL(url).hostname))) || (!HEADER_METADATA.test(n) && HEADER_FORBIDDEN.test(n)) || !plainValue(v))) return reject(new Error('the upload address or headers contain unexpected characters'));
+      const hostname = new URL(url).hostname;
+      if (!storageAllowed(hostname)) return reject(new Error('destination refused: ' + hostname));
+      if (!plainText(url) || headers.some(([n, v]) => !headerAllowed(hostname, n) || !plainValue(v))) return reject(new Error('the upload address or headers contain unexpected characters'));
+      if (signal?.aborted) return reject(cancelledError(false));
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([data])); link.download = name; link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
@@ -250,7 +285,9 @@
       const button = label => Object.assign(document.createElement('button'), { type: 'button', textContent: label });
       const copy = button('Copy'), done = button('It printed 200 or 201'), cancel = button('Cancel');
       copy.className = 'quiet'; done.className = 'quiet confirm'; cancel.className = 'quiet';
-      const settle = (fn, value) => { slot.replaceChildren(); fn(value); };
+      const onCancel = () => settle(reject, cancelledError(true)); // the batch's Cancel; Steam is then told the upload was abandoned
+      const settle = (fn, value) => { signal?.removeEventListener('abort', onCancel); slot.replaceChildren(); fn(value); };
+      signal?.addEventListener('abort', onCancel);
       copy.addEventListener('click', () => { box.select(); navigator.clipboard.writeText(command).catch(() => {}); });
       done.addEventListener('click', event => { if (event.isTrusted) settle(resolve); });
       cancel.addEventListener('click', event => { if (event.isTrusted) settle(reject, new Error('cancelled')); });
@@ -265,6 +302,21 @@
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
+  const VERSION = '8.16'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
+
+  // Steam answers with a result number (EResult). The common ones are explained; the number stays in the text for support.
+  const RESULTS = {
+    2: 'general failure', 3: 'no connection to Steam', 8: 'Steam did not accept the request', 10: 'Steam is busy, try again in a minute',
+    15: 'access denied', 16: 'Steam timed out', 17: 'the account is banned from this', 20: 'Steam is temporarily unavailable',
+    21: 'not logged on to Steam', 24: 'the account is not allowed to do this', 25: 'a Steam limit was reached',
+    29: 'Steam already had this request', 40: 'blocked by Steam', 44: 'Steam is read-only for maintenance, try again later',
+    54: 'Steam Cloud has no room left for this account', 84: 'too many requests in a short time, wait a while and try again',
+    112: 'limited Steam account (new accounts that have not spent money on Steam cannot do this)', 116: 'Steam is making this account wait before it can post (community cooldown)',
+  };
+  const result = code => '(result ' + printable(code) + (Object.hasOwn(RESULTS, code) ? ': ' + RESULTS[code] : '') + ')';
+
+  // Thrown when Cancel is pressed. sent: the request may already have reached Steam.
+  const cancelledError = sent => Object.assign(new Error('cancelled'), { cancelled: true, notSent: !sent });
 
   // Checks the upload address Steam returned and turns it into a URL plus the headers to send.
   function checkTarget(reply) {
@@ -277,7 +329,7 @@
     return { url, headers: headers.filter(([n]) => !/^(content-length|host)$/i.test(n)) };
   }
 
-  async function uploadOne(file, title, description, visibility, destination, say, slot) {
+  async function uploadOne(file, title, description, visibility, destination, say, slot, signal) {
     const match = /\.(gif|png|jpe?g)$/i.exec(file.name);
     if (!match) throw new Error('only GIF, PNG and JPG files are supported');
     if (file.size > SIZE_LIMIT) throw new Error('the file is larger than 5 MB');
@@ -289,32 +341,41 @@
     const name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
 
     say('step 1 of 4: asking Steam where to put the file');
-    const begin = await steam('begin', { size: data.length, sha, name });
-    if (begin.eresult !== 1) throw new Error('Steam Cloud refused the file (result ' + printable(begin.eresult) + ')');
+    const begin = await steam('begin', { size: data.length, sha, name }, signal);
+    if (begin.eresult !== 1) throw new Error('Steam Cloud refused the file ' + result(begin.eresult));
     try {
       const target = checkTarget(begin);
       say('step 2 of 4: sending the file to ' + target.url.hostname);
-      await put(target.url.href, target.headers, data, name, slot);
+      await put(target.url.href, target.headers, data, name, slot, signal);
     } catch (error) {
-      await steam('commit', { sha, name, ok: false }).catch(() => {}); // tell Steam the upload was abandoned
+      // Tell Steam the upload was abandoned. Not tied to Cancel, so it still goes out; after a Cancel it is not waited for.
+      const abandon = steam('commit', { sha, name, ok: false }).catch(() => {});
+      if (!(error && error.cancelled)) await abandon;
       throw error;
     }
     say('step 3 of 4: telling Steam the file is there');
-    const commit = await steam('commit', { sha, name, ok: true });
-    if (commit.eresult !== 1 || commit.committed !== true) throw new Error('Steam Cloud did not keep the file (result ' + printable(commit.eresult) + ')');
+    const commit = await steam('commit', { sha, name, ok: true }, signal);
+    if (commit.eresult !== 1 || commit.committed !== true) throw new Error('Steam Cloud did not keep the file ' + result(commit.eresult));
     say('step 4 of 4: publishing as ' + DESTINATION_NAMES[destination]);
     // Never retried: after a timeout the item may exist anyway.
     let published;
     // Without an answer we cannot know: Steam may have published the item anyway.
     // Only an error from before the request left (notSent) is sure to mean nothing was published.
-    try { published = await steam('publish', { name, title, description, visibility, destination }); }
-    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: !(error && error.notSent === true) }); }
+    // A Cancel pressed before the request left counts as not sent; one pressed while waiting for the answer cannot know.
+    try { published = await steam('publish', { name, title, description, visibility, destination }, signal); }
+    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: !(error && error.notSent === true), cancelled: error?.cancelled === true }); }
     if (published.isPublishReply !== true || published.eresult !== 1 || typeof published.itemId !== 'string' || !/^[1-9][0-9]{4,19}$/.test(published.itemId)) {
       // Result 1 (OK) in an answer that cannot be read, or 16 (Timeout): Steam may have made the item all the same.
       const unclear = published.eresult === 1 || published.eresult === 16;
-      throw Object.assign(new Error((unclear ? 'unclear answer from Steam' : 'Steam did not publish the item') + ' (result ' + printable(published.eresult) + ')'), { maybePublished: unclear });
+      throw Object.assign(new Error((unclear ? 'unclear answer from Steam ' : 'Steam did not publish the item ') + result(published.eresult)), { maybePublished: unclear });
     }
     if (published.needsAgreement === true) say('note: Steam keeps the item hidden until you accept the Workshop agreement (open the item page)');
+    if (destination === 'screenshot') {
+      // "Long image" for screenshots: Steam is asked to record the size as 1000 by 1. The item is on Steam already,
+      // so whatever happens here it counts as published (stopping would invite a second copy); a refusal is only noted.
+      const why = await steam('resize', { itemId: published.itemId }, signal).then(r => r.eresult === 1 ? '' : result(r.eresult), error => printable(error && error.message));
+      if (why) say('note: item ' + published.itemId + ' was published, but Steam did not set the long screenshot size: ' + why);
+    }
     return published.itemId;
   }
 
@@ -356,6 +417,11 @@
     .swu button:active:not(:disabled) { transform: translateY(1px); }
     .swu .go { padding: 10px 12px; background: var(--action); color: #0d1620; border: 0; font-weight: 600; font-size: 14px; }
     .swu .go:hover:not(:disabled) { background: var(--action-up); }
+    .swu h1 .version { font-size: 12px; font-weight: 400; color: var(--soft); letter-spacing: 0; }
+    .swu .actions { display: flex; gap: 8px; }
+    .swu .actions .go { flex: 1; }
+    .swu .cancel { padding: 10px 16px; background: none; color: var(--ink); border: 1px solid var(--line); font-size: 14px; }
+    .swu .cancel:hover:not(:disabled) { border-color: #ff8a7a; }
     .swu .quiet { padding: 2px 8px; background: none; color: var(--soft); border: 1px solid transparent; }
     .swu .quiet:hover:not(:disabled) { color: var(--ink); border-color: var(--line); }
     .swu :disabled { opacity: .5; cursor: default; }
@@ -398,10 +464,11 @@
     const destination = group('to', 'What are you uploading?', [['workshop', 'Workshop'], ['screenshot', 'Screenshot'], ['guide', 'Guide']]);
     const visibility = group('who', 'Visibility', [['0', 'Public'], ['1', 'Friends only'], ['2', 'Hidden']]);
     const start = make('button', { type: 'button', className: 'go' }, 'Upload'), close = make('button', { type: 'button', className: 'quiet' }, 'Close');
+    const cancel = make('button', { type: 'button', className: 'cancel', hidden: true }, 'Cancel'); // shown only while a batch runs
     const meter = make('progress', { max: 1, value: 0 }), slot = make('div'), journal = make('pre');
     const frame = make('section', { className: 'swu' },
-      make('header', {}, make('h1', {}, 'Artwork Profiles Uploader'), close),
-      drop, list, tally, title, description, destination.box, visibility.box, start, meter, slot, journal,
+      make('header', {}, make('h1', {}, 'Artwork Profiles Uploader ', make('small', { className: 'version' }, 'v' + VERSION)), close),
+      drop, list, tally, title, description, destination.box, visibility.box, make('div', { className: 'actions' }, start, cancel), meter, slot, journal,
       make('footer', {},
         make('a', { href: 'https://steamcommunity.com/sharedfiles/edititem/767/3/', target: '_blank', rel: 'noopener noreferrer', className: 'button' }, 'Artwork Showcase Upload'),
         make('a', { href: 'https://www.snawsdesigns.com', target: '_blank', rel: 'noopener noreferrer', className: 'plain' }, 'Order Best Steam and Discord Design'),
@@ -454,11 +521,18 @@
     drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('over'); if (event.isTrusted && event.dataTransfer) choose(event.dataTransfer.files); });
     clear.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = []; published = 0; unsure = false; showFiles(); } });
 
+    let controller = null; // the running batch's Cancel
     const setBusy = state => {
       busy = state; drop.classList.toggle('locked', state);
+      // Close stays off while a batch runs: closing mid-publish would leave no record of whether the item was made. Cancel first.
       for (const control of [picker, clear, title, description, ...destination.inputs, ...visibility.inputs, start, close, ...list.querySelectorAll('button')]) control.disabled = state;
+      cancel.hidden = !state; cancel.disabled = false; cancel.textContent = 'Cancel';
     };
     close.addEventListener('click', event => { if (event.isTrusted) onClose(); });
+    cancel.addEventListener('click', event => {
+      if (!event.isTrusted || !busy || !controller) return;
+      cancel.disabled = true; cancel.textContent = 'Cancelling'; controller.abort();
+    });
     start.addEventListener('click', async event => {
       if (!event.isTrusted || busy || refusal) return; // a real click or key press only
       const queue = chosen.slice();
@@ -471,21 +545,27 @@
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
       if ((published > 0 || unsure) && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
       settings = now; unsure = false;
+      controller = new AbortController();
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
       for (let i = 0; i < queue.length; i++) {
         try {
           // Without a title of your own, part N is named with N invisible characters.
-          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => { if (line.startsWith('note:')) say(line); }, slot);
+          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => { if (line.startsWith('note:')) say(line); }, slot, controller.signal);
           say('DONE: https://steamcommunity.com/sharedfiles/filedetails/?id=' + itemId);
           meter.value = i + 1; doneNow++;
+          if (controller.signal.aborted && i + 1 < queue.length) { say('Cancelled. The files left were not published. Press Upload to go on with them, or Remove all to start over.'); break; }
         } catch (error) {
-          say('FAILED: ' + tidyName(queue[i].name) + ': ' + printable(error && error.message)); // stop here so the parts stay in order
+          const cancelled = error && error.cancelled === true;
+          // stop here so the parts stay in order
+          say(cancelled ? 'Cancelled while sending ' + tidyName(queue[i].name) + '.' : 'FAILED: ' + tidyName(queue[i].name) + ': ' + printable(error && error.message) + ' (v' + VERSION + ')');
           if (error && error.maybePublished) { unsure = true; say('Stopped while publishing: it is not known whether Steam made this item. Check on Steam whether it appeared. If it did, press Remove on it; if not, press Upload again.'); }
+          else if (cancelled) say('This file was not published. Press Upload to go on with the rest, or Remove all to start over.');
           else say('Stopped. This file was not published. Fix it or press Remove on it, then press Upload to go on with the rest.');
           break;
         }
       }
+      controller = null;
       setBusy(false);
       // After a full success the selection is cleared, so a second click cannot publish the same files again.
       if (doneNow === queue.length) { chosen = []; published = 0; }
