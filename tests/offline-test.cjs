@@ -45,6 +45,7 @@ function installFakeSteam() {
       if (fake.closeBeforePublish) { fake.closeBeforePublish = false; setTimeout(() => { socket.readyState = 3; }, 1); } // closes before the publish request can leave
     } else if (code === 7311) {
       fake.publish = pbDecode(PublishFileRequest, body); fake.titles.push(fake.publish.title);
+      if (fake.holdPublish) return; // the answer never comes, so Cancel can be tried while publishing
       if (fake.closeOnPublish) { fake.closeOnPublish = false; fake.nextItem++; setTimeout(() => socket.dispatchEvent(new Event('close')), 5); return; } // published, but the answer is lost
       // The reply arrives inside a gzipped batch, after a neighbour whose header cannot be decoded.
       const broken = new Uint8Array([5, 0, 0, 0x80, 1, 0, 0, 0, 0x0f]);
@@ -67,6 +68,7 @@ function installFakeSteam() {
     req.on('end', () => {
       received.push({ host: req.headers.host, url: req.url, type: req.headers['content-type'], cookie: req.headers.cookie, auth: req.headers.authorization, referer: req.headers.referer, body: Buffer.concat(chunks) });
       if (req.url.startsWith('/slow')) { res.writeHead(403); res.write('x'); return; }
+      if (req.url.startsWith('/hang')) { setTimeout(() => res.destroy(), 20000); return; } // never answers, so Cancel can be tried during an upload
       if ((failAt && ++seen === failAt) || req.url.startsWith('/deny')) res.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code>\n<Message>The   signature does not match</Message></Error>'); else if (req.url.startsWith('/redirect')) res.writeHead(307, { Location: 'https://steamcloud-other.storage.googleapis.com/stolen' }).end(); else res.writeHead(200).end();
     });
   });
@@ -217,12 +219,13 @@ function installFakeSteam() {
   await waitFor(async () => /DONE:/.test((await logText()).slice(mark)));
   check('removing that file does not count it, so the next file takes part 1', JSON.stringify(await page.evaluate(() => fake.titles.map(t => t.length))) === '[1]');
   await page.evaluate(() => { fake.titles = []; fake.publishResult = 16; }); log = await run(['1.gif', '2.gif'], 2); await page.waitForTimeout(200);
-  check('a publish answer of 16 (timeout) says the item may be on Steam', /FAILED: 1\.gif: unclear answer from Steam \(result 16\)/.test(log) && /Stopped while publishing/.test(log), log.slice(-160));
+  check('a publish answer of 16 (timeout) says the item may be on Steam, in words and with the number', /FAILED: 1\.gif: unclear answer from Steam \(result 16: Steam timed out\)/.test(log) && /Stopped while publishing/.test(log), log.slice(-160));
+  check('a failure line names the extension version', new RegExp('FAILED: .*\\(v' + JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')).version.replace(/\./g, '\\.') + '\\)').test(log), log.slice(-160));
   await ui.locator('label', { hasText: 'Friends only' }).click(); mark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click(); await page.waitForTimeout(300);
   check('after an unclear first part the settings stay locked too', /keep the same title, description, type and visibility/.test((await logText()).slice(mark)) && (await page.evaluate(() => fake.titles.length)) === 1);
   await ui.locator('label', { hasText: 'Public' }).click(); await ui.locator('button.clear').click();
   await page.evaluate(() => { fake.titles = []; fake.publishResult = 2; }); log = await run(['1.gif'], 1); await page.waitForTimeout(200);
-  check('a publish answer of 2 (fail) says the file was not published', /FAILED: 1\.gif: Steam did not publish the item \(result 2\)/.test(log) && /This file was not published/.test(log), log.slice(-160));
+  check('a publish answer of 2 (fail) says the file was not published', /FAILED: 1\.gif: Steam did not publish the item \(result 2: general failure\)/.test(log) && /This file was not published/.test(log), log.slice(-160));
   await ui.locator('button.remove').first().click();
   failAt = 2; seen = 0; await run(['1.gif', '2.gif'], 2); failAt = 0; await page.waitForTimeout(200);
   await ui.locator('input[type=file]').setInputFiles([tmp('files', '1.gif')]);
@@ -232,6 +235,32 @@ function installFakeSteam() {
   await page.evaluate(() => { fake.path = '/slow?x=1'; }); const started = Date.now(); log = await run(['1.gif'], 1);
   check('a storage server that never finishes its answer cannot stall the batch', /storage answered HTTP 403/.test(log) && Date.now() - started < 15000 && await ui.locator('button', { hasText: 'Upload' }).isEnabled(), (Date.now() - started) + ' ms');
   await page.evaluate(() => { fake.path = null; }); await page.waitForTimeout(300);
+
+  // --- Cancel ---
+  const cancelButton = ui.locator('button.cancel');
+  check('Cancel is hidden while nothing runs', await cancelButton.isHidden());
+  await page.evaluate(() => { fake.path = '/hang?x=1'; fake.sent = []; fake.titles = []; }); count = received.length; mark = (await logText()).length;
+  await ui.locator('input[type=file]').setInputFiles(['1.gif', '2.gif'].map(f => tmp('files', f)));
+  await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => received.length > count);
+  check('while uploading, Cancel shows and Close stays off', await cancelButton.isVisible() && await ui.locator('header button').isDisabled());
+  const cancelStarted = Date.now(); await cancelButton.click();
+  await waitFor(async () => /This file was not published/.test((await logText()).slice(mark)));
+  log = (await logText()).slice(mark);
+  check('Cancel during the upload stops at once and says the file was not published', /Cancelled while sending 1\.gif\./.test(log) && /This file was not published\. Press Upload to go on/.test(log) && !/FAILED/.test(log) && Date.now() - cancelStarted < 5000, (Date.now() - cancelStarted) + ' ms ' + log.slice(-160));
+  await waitFor(async () => (await page.evaluate(() => fake.sent.includes('Cloud.CommitHTTPUpload#1'))));
+  check('after that Cancel, Steam is told the upload was abandoned, nothing is published, the files stay and the controls come back', (await page.evaluate(() => fake.sent.includes('Cloud.CommitHTTPUpload#1') && !fake.sent.includes(7311))) && (await ui.locator('ul li').count()) === 2 && await ui.locator('button', { hasText: 'Upload' }).isEnabled() && await cancelButton.isHidden());
+  await page.evaluate(() => { fake.path = null; fake.holdPublish = true; fake.sent = []; }); mark = (await logText()).length;
+  await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(async () => page.evaluate(() => fake.sent.includes(7311)));
+  await cancelButton.click();
+  await waitFor(async () => /Stopped while publishing/.test((await logText()).slice(mark)));
+  log = (await logText()).slice(mark);
+  check('Cancel while waiting for the publish answer says the item may be on Steam', /Cancelled while sending 1\.gif\./.test(log) && /Stopped while publishing: it is not known whether Steam made this item/.test(log), log.slice(-200));
+  await page.evaluate(() => { fake.holdPublish = false; }); await ui.locator('button.clear').click(); await page.waitForTimeout(200);
+
+  // --- version and Azure headers ---
+  check('the panel header shows the version from the manifest', (await ui.locator('h1 .version').textContent()) === 'v' + JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')).version);
   // passed as data, not as a path: Chromium will not pick a file whose name on disk has these characters
   await ui.locator('input[type=file]').setInputFiles({ name: 'a\u202egpj\u200b\ufeff\u061c.gif', mimeType: 'image/gif', buffer: GIF });
   await page.waitForTimeout(300);
@@ -254,6 +283,13 @@ function installFakeSteam() {
   }
   await page.evaluate(() => { fake.host = 'steamcloudfrankfurt.blob.core.windows.net'; }); log = await run(['1.gif'], 1);
   check('Authorization header reaches Azure storage, and only then', /DONE:/.test(log) && received.length === count + 1 && received.at(-1).auth === 'b', log.slice(-60));
+  await page.evaluate(() => { fake.host = 'steamcloudsyd2.blob.core.windows.net'; fake.extraHeader = 'x-ms-blob-type'; }); log = await run(['1.gif'], 1);
+  check('the real Sydney Azure address with a header Steam was seen to send is accepted', /DONE:/.test(log) && !/FAILED/.test(log), failure(log));
+  count = received.length;
+  for (const name of ['x-ms-copy-source', 'x-ms-blob-public-access', 'x-goog-meta-test', 'cache-control']) {
+    await page.evaluate(h => { fake.extraHeader = h; }, name); log = await run(['1.gif'], 1);
+    check('header refused for Azure storage (only the captured ones pass): ' + name, log.includes('header refused: ' + name) && received.length === count, failure(log));
+  }
   await page.evaluate(() => { fake.host = null; fake.extraHeader = 'x-goog-meta-test'; });
 
   // --- two copies of the extension installed in one browser ---

@@ -6,6 +6,21 @@
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
+  const VERSION = '__VERSION__'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
+
+  // Steam answers with a result number (EResult). The common ones are explained; the number stays in the text for support.
+  const RESULTS = {
+    2: 'general failure', 3: 'no connection to Steam', 8: 'Steam did not accept the request', 10: 'Steam is busy, try again in a minute',
+    15: 'access denied', 16: 'Steam timed out', 17: 'the account is banned from this', 20: 'Steam is temporarily unavailable',
+    21: 'not logged on to Steam', 24: 'the account is not allowed to do this', 25: 'a Steam limit was reached',
+    29: 'Steam already had this request', 40: 'blocked by Steam', 44: 'Steam is read-only for maintenance, try again later',
+    54: 'Steam Cloud has no room left for this account', 84: 'too many requests in a short time, wait a while and try again',
+    112: 'limited Steam account (new accounts that have not spent money on Steam cannot do this)', 116: 'Steam is making this account wait before it can post (community cooldown)',
+  };
+  const result = code => '(result ' + printable(code) + (Object.hasOwn(RESULTS, code) ? ': ' + RESULTS[code] : '') + ')';
+
+  // Thrown when Cancel is pressed. sent: the request may already have reached Steam.
+  const cancelledError = sent => Object.assign(new Error('cancelled'), { cancelled: true, notSent: !sent });
 
   // Checks the upload address Steam returned and turns it into a URL plus the headers to send.
   function checkTarget(reply) {
@@ -18,7 +33,7 @@
     return { url, headers: headers.filter(([n]) => !/^(content-length|host)$/i.test(n)) };
   }
 
-  async function uploadOne(file, title, description, visibility, destination, say, slot) {
+  async function uploadOne(file, title, description, visibility, destination, say, slot, signal) {
     const match = /\.(gif|png|jpe?g)$/i.exec(file.name);
     if (!match) throw new Error('only GIF, PNG and JPG files are supported');
     if (file.size > SIZE_LIMIT) throw new Error('the file is larger than 5 MB');
@@ -30,30 +45,33 @@
     const name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
 
     say('step 1 of 4: asking Steam where to put the file');
-    const begin = await steam('begin', { size: data.length, sha, name });
-    if (begin.eresult !== 1) throw new Error('Steam Cloud refused the file (result ' + printable(begin.eresult) + ')');
+    const begin = await steam('begin', { size: data.length, sha, name }, signal);
+    if (begin.eresult !== 1) throw new Error('Steam Cloud refused the file ' + result(begin.eresult));
     try {
       const target = checkTarget(begin);
       say('step 2 of 4: sending the file to ' + target.url.hostname);
-      await put(target.url.href, target.headers, data, name, slot);
+      await put(target.url.href, target.headers, data, name, slot, signal);
     } catch (error) {
-      await steam('commit', { sha, name, ok: false }).catch(() => {}); // tell Steam the upload was abandoned
+      // Tell Steam the upload was abandoned. Not tied to Cancel, so it still goes out; after a Cancel it is not waited for.
+      const abandon = steam('commit', { sha, name, ok: false }).catch(() => {});
+      if (!(error && error.cancelled)) await abandon;
       throw error;
     }
     say('step 3 of 4: telling Steam the file is there');
-    const commit = await steam('commit', { sha, name, ok: true });
-    if (commit.eresult !== 1 || commit.committed !== true) throw new Error('Steam Cloud did not keep the file (result ' + printable(commit.eresult) + ')');
+    const commit = await steam('commit', { sha, name, ok: true }, signal);
+    if (commit.eresult !== 1 || commit.committed !== true) throw new Error('Steam Cloud did not keep the file ' + result(commit.eresult));
     say('step 4 of 4: publishing as ' + DESTINATION_NAMES[destination]);
     // Never retried: after a timeout the item may exist anyway.
     let published;
     // Without an answer we cannot know: Steam may have published the item anyway.
     // Only an error from before the request left (notSent) is sure to mean nothing was published.
-    try { published = await steam('publish', { name, title, description, visibility, destination }); }
-    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: !(error && error.notSent === true) }); }
+    // A Cancel pressed before the request left counts as not sent; one pressed while waiting for the answer cannot know.
+    try { published = await steam('publish', { name, title, description, visibility, destination }, signal); }
+    catch (error) { throw Object.assign(new Error(error && error.message), { maybePublished: !(error && error.notSent === true), cancelled: error?.cancelled === true }); }
     if (published.isPublishReply !== true || published.eresult !== 1 || typeof published.itemId !== 'string' || !/^[1-9][0-9]{4,19}$/.test(published.itemId)) {
       // Result 1 (OK) in an answer that cannot be read, or 16 (Timeout): Steam may have made the item all the same.
       const unclear = published.eresult === 1 || published.eresult === 16;
-      throw Object.assign(new Error((unclear ? 'unclear answer from Steam' : 'Steam did not publish the item') + ' (result ' + printable(published.eresult) + ')'), { maybePublished: unclear });
+      throw Object.assign(new Error((unclear ? 'unclear answer from Steam ' : 'Steam did not publish the item ') + result(published.eresult)), { maybePublished: unclear });
     }
     if (published.needsAgreement === true) say('note: Steam keeps the item hidden until you accept the Workshop agreement (open the item page)');
     return published.itemId;
@@ -97,6 +115,11 @@
     .swu button:active:not(:disabled) { transform: translateY(1px); }
     .swu .go { padding: 10px 12px; background: var(--action); color: #0d1620; border: 0; font-weight: 600; font-size: 14px; }
     .swu .go:hover:not(:disabled) { background: var(--action-up); }
+    .swu h1 .version { font-size: 12px; font-weight: 400; color: var(--soft); letter-spacing: 0; }
+    .swu .actions { display: flex; gap: 8px; }
+    .swu .actions .go { flex: 1; }
+    .swu .cancel { padding: 10px 16px; background: none; color: var(--ink); border: 1px solid var(--line); font-size: 14px; }
+    .swu .cancel:hover:not(:disabled) { border-color: #ff8a7a; }
     .swu .quiet { padding: 2px 8px; background: none; color: var(--soft); border: 1px solid transparent; }
     .swu .quiet:hover:not(:disabled) { color: var(--ink); border-color: var(--line); }
     .swu :disabled { opacity: .5; cursor: default; }
@@ -139,10 +162,11 @@
     const destination = group('to', 'What are you uploading?', [['workshop', 'Workshop'], ['screenshot', 'Screenshot'], ['guide', 'Guide']]);
     const visibility = group('who', 'Visibility', [['0', 'Public'], ['1', 'Friends only'], ['2', 'Hidden']]);
     const start = make('button', { type: 'button', className: 'go' }, 'Upload'), close = make('button', { type: 'button', className: 'quiet' }, 'Close');
+    const cancel = make('button', { type: 'button', className: 'cancel', hidden: true }, 'Cancel'); // shown only while a batch runs
     const meter = make('progress', { max: 1, value: 0 }), slot = make('div'), journal = make('pre');
     const frame = make('section', { className: 'swu' },
-      make('header', {}, make('h1', {}, 'Artwork Profiles Uploader'), close),
-      drop, list, tally, title, description, destination.box, visibility.box, start, meter, slot, journal,
+      make('header', {}, make('h1', {}, 'Artwork Profiles Uploader ', make('small', { className: 'version' }, 'v' + VERSION)), close),
+      drop, list, tally, title, description, destination.box, visibility.box, make('div', { className: 'actions' }, start, cancel), meter, slot, journal,
       make('footer', {},
         make('a', { href: 'https://steamcommunity.com/sharedfiles/edititem/767/3/', target: '_blank', rel: 'noopener noreferrer', className: 'button' }, 'Artwork Showcase Upload'),
         make('a', { href: 'https://www.snawsdesigns.com', target: '_blank', rel: 'noopener noreferrer', className: 'plain' }, 'Order Best Steam and Discord Design'),
@@ -195,11 +219,18 @@
     drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('over'); if (event.isTrusted && event.dataTransfer) choose(event.dataTransfer.files); });
     clear.addEventListener('click', event => { if (event.isTrusted && !busy) { chosen = []; published = 0; unsure = false; showFiles(); } });
 
+    let controller = null; // the running batch's Cancel
     const setBusy = state => {
       busy = state; drop.classList.toggle('locked', state);
+      // Close stays off while a batch runs: closing mid-publish would leave no record of whether the item was made. Cancel first.
       for (const control of [picker, clear, title, description, ...destination.inputs, ...visibility.inputs, start, close, ...list.querySelectorAll('button')]) control.disabled = state;
+      cancel.hidden = !state; cancel.disabled = false; cancel.textContent = 'Cancel';
     };
     close.addEventListener('click', event => { if (event.isTrusted) onClose(); });
+    cancel.addEventListener('click', event => {
+      if (!event.isTrusted || !busy || !controller) return;
+      cancel.disabled = true; cancel.textContent = 'Cancelling'; controller.abort();
+    });
     start.addEventListener('click', async event => {
       if (!event.isTrusted || busy || refusal) return; // a real click or key press only
       const queue = chosen.slice();
@@ -212,21 +243,27 @@
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
       if ((published > 0 || unsure) && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
       settings = now; unsure = false;
+      controller = new AbortController();
       setBusy(true); // nothing can be changed while the batch runs
       meter.max = queue.length; meter.value = 0;
       for (let i = 0; i < queue.length; i++) {
         try {
           // Without a title of your own, part N is named with N invisible characters.
-          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => { if (line.startsWith('note:')) say(line); }, slot);
+          const itemId = await uploadOne(queue[i], ownTitle || BLANK.repeat(published + i + 1), ownDescription, chosenVisibility, chosenDestination, line => { if (line.startsWith('note:')) say(line); }, slot, controller.signal);
           say('DONE: https://steamcommunity.com/sharedfiles/filedetails/?id=' + itemId);
           meter.value = i + 1; doneNow++;
+          if (controller.signal.aborted && i + 1 < queue.length) { say('Cancelled. The files left were not published. Press Upload to go on with them, or Remove all to start over.'); break; }
         } catch (error) {
-          say('FAILED: ' + tidyName(queue[i].name) + ': ' + printable(error && error.message)); // stop here so the parts stay in order
+          const cancelled = error && error.cancelled === true;
+          // stop here so the parts stay in order
+          say(cancelled ? 'Cancelled while sending ' + tidyName(queue[i].name) + '.' : 'FAILED: ' + tidyName(queue[i].name) + ': ' + printable(error && error.message) + ' (v' + VERSION + ')');
           if (error && error.maybePublished) { unsure = true; say('Stopped while publishing: it is not known whether Steam made this item. Check on Steam whether it appeared. If it did, press Remove on it; if not, press Upload again.'); }
+          else if (cancelled) say('This file was not published. Press Upload to go on with the rest, or Remove all to start over.');
           else say('Stopped. This file was not published. Fix it or press Remove on it, then press Upload to go on with the rest.');
           break;
         }
       }
+      controller = null;
       setBusy(false);
       // After a full success the selection is cleared, so a second click cannot publish the same files again.
       if (doneNow === queue.length) { chosen = []; published = 0; }
