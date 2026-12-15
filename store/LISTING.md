@@ -7,7 +7,7 @@ Each section below matches one field of the Chrome Web Store developer dashboard
 **Name** (taken from the manifest): Artwork Profiles Uploader
 
 **Summary** (taken from the manifest, 132 characters at most):
-Publishes images for Steam profile showcases: Workshop, Screenshot, Guide and long Artwork
+Publishes images for Steam profile showcases: Workshop, Screenshot, Guide, Video and long Artwork
 
 **Description:**
 
@@ -16,11 +16,11 @@ Publish long GIF, PNG and JPG art to your Steam profile showcases in a few click
 
 ★ What it does
 • Upload up to 5 images at once (GIF, PNG or JPG, up to 5 MB each)
-• Choose the showcase: Workshop, Screenshot or Guide (screenshots are set to the long size automatically)
+• Choose the showcase: Workshop, Screenshot, Guide or Video (screenshots are set to the long size automatically; Steam shows its own Play button over Video items)
 • Choose who sees it: Public, Friends only or Hidden
 • Optional title and description. Leave the title empty for an invisible one
 • Files are uploaded in name order (1.gif, 2.gif, 3.gif), so split artwork lines up
-• GIFs are sent as long images automatically; the file on your disk is not changed
+• GIFs and PNGs are sent as long images automatically; the file on your disk is not changed
 • A clickable link to every published item appears in the log
 • Cancel a running batch at any time; clear messages explain any Steam error
 • If a batch stops, fix or remove the file and continue where it stopped
@@ -70,7 +70,7 @@ Use it on your own account and within Steam's rules. Not affiliated with Valve. 
 **Single purpose description:**
 
 ```
-Uploads images that the user chooses to the user's own Steam profile showcases (Workshop, Screenshot, Guide and Artwork).
+Uploads images that the user chooses to the user's own Steam profile showcases (Workshop, Screenshot, Guide, Video and Artwork).
 ```
 
 **Host permission justification:**

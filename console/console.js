@@ -109,7 +109,7 @@
   // A frame is: 4 bytes message code (top bit set = protobuf), 4 bytes header length, header, body.
   const CLOUD_APP = 767;     // the app under which Steam keeps the uploaded image
   // Where the image is published: the app it is filed under and the kind of item (EWorkshopFileType: 0 = Workshop item, 5 = screenshot, 9 = guide).
-  const DESTINATIONS = { workshop: { consumer_app_id: 480, file_type: 0 }, screenshot: { consumer_app_id: 767, file_type: 5 }, guide: { consumer_app_id: 480, file_type: 9 } };
+  const DESTINATIONS = { workshop: { consumer_app_id: 480, file_type: 0 }, screenshot: { consumer_app_id: 767, file_type: 5 }, guide: { consumer_app_id: 480, file_type: 9 }, video: { consumer_app_id: 480, file_type: 4 } };
   const REPLY_TIMEOUT_MS = 45000;
 
   const readU32 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0, true);
@@ -301,12 +301,12 @@
 
   // ===== Upload queue and panel =====
   const SIZE_LIMIT = 5 * 1024 * 1024, BATCH_LIMIT = 5, BLANK = 'ㅤ'; // the title of part N is N blank characters
-  const DESTINATION_NAMES = { workshop: 'a Workshop item', screenshot: 'a screenshot', guide: 'a guide' };
+  const DESTINATION_NAMES = { workshop: 'a Workshop item', screenshot: 'a screenshot', guide: 'a guide', video: 'a video' };
   // File names are shown without control characters and without characters that reverse the reading direction.
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
   const printable = value => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200); // for text that came from the page
   const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
-  const VERSION = '8.19'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
+  const VERSION = '8.20'; // filled in from manifest.json by build.cjs; shown in the panel and in error lines for support
 
   // Steam answers with a result number (EResult). The common ones are explained; the number stays in the text for support.
   const RESULTS = {
@@ -333,17 +333,16 @@
     return { url, headers: headers.filter(([n]) => !/^(content-length|host)$/i.test(n)) };
   }
 
-  async function uploadOne(file, title, description, visibility, destination, say, slot, signal) {
-    const match = /\.(gif|png|jpe?g)$/i.exec(file.name);
-    if (!match) throw new Error('only GIF, PNG and JPG files are supported');
-    if (file.size > SIZE_LIMIT) throw new Error('the file is larger than 5 MB');
-    const kind = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
-    const data = new Uint8Array(await file.arrayBuffer());
-    // "Long image": a GIF normally ends with byte 3B; it is sent ending with 21 instead. The file on disk is not changed.
-    if (kind === 'gif' && data.length > 0 && data[data.length - 1] === 0x3b) data[data.length - 1] = 0x21;
-    const sha = toHex(await crypto.subtle.digest('SHA-1', data));
-    const name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
+  // Waits, unless Cancel is pressed first.
+  const pause = (ms, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(cancelledError(false));
+    const onCancel = () => { clearTimeout(timer); reject(cancelledError(false)); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onCancel); resolve(); }, ms);
+    signal?.addEventListener('abort', onCancel, { once: true });
+  });
 
+  // Steps 1 to 3: asks Steam where to put the file, sends it there and tells Steam it arrived.
+  async function storeFile(data, sha, name, say, slot, signal) {
     say('step 1 of 4: asking Steam where to put the file');
     let begin;
     // A Cancel after the request left: Steam may have opened the upload, so it is told the upload was abandoned (not waited for).
@@ -363,6 +362,33 @@
     say('step 3 of 4: telling Steam the file is there');
     const commit = await steam('commit', { sha, name, ok: true }, signal);
     if (commit.eresult !== 1 || commit.committed !== true) throw new Error('Steam Cloud did not keep the file ' + result(commit.eresult));
+  }
+
+  async function uploadOne(file, title, description, visibility, destination, say, slot, signal) {
+    const match = /\.(gif|png|jpe?g)$/i.exec(file.name);
+    if (!match) throw new Error('only GIF, PNG and JPG files are supported');
+    if (file.size > SIZE_LIMIT) throw new Error('the file is larger than 5 MB');
+    const kind = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const data = new Uint8Array(await file.arrayBuffer());
+    // "Long image": a GIF normally ends with byte 3B and a PNG with 82; the copy sent ends with 21 instead (as on the
+    // artwork page). JPG files and files that end otherwise are sent as they are. The file on disk is not changed.
+    const usualEnd = { gif: 0x3b, png: 0x82 }[kind];
+    if (usualEnd && data.length > 0 && data[data.length - 1] === usualEnd) data[data.length - 1] = 0x21;
+    const sha = toHex(await crypto.subtle.digest('SHA-1', data));
+    // Steps 1 to 3 put the file in Steam Cloud; nothing is published before step 4, so they can safely be done again.
+    // On a flaky connection the send to storage sometimes fails outright ("Failed to fetch"): it is then retried on its
+    // own, a few seconds later and with a fresh upload address, instead of making you press Upload again.
+    const SEND_TRIES = 6;
+    let name;
+    for (let attempt = 1; ; attempt++) {
+      name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
+      try { await storeFile(data, sha, name, say, slot, signal); break; }
+      catch (error) {
+        if (!(error && error.network) || attempt >= SEND_TRIES || signal?.aborted) throw error;
+        say('note: the connection to Steam storage dropped (' + printable(error.message) + '), trying again (' + (attempt + 1) + ' of ' + SEND_TRIES + ')');
+        await pause(2000 * attempt, signal);
+      }
+    }
     say('step 4 of 4: publishing as ' + DESTINATION_NAMES[destination]);
     // Never retried: after a timeout the item may exist anyway.
     let published;
@@ -469,7 +495,7 @@
     title.setAttribute('aria-label', 'Title');
     const description = make('textarea', { maxLength: 8000, rows: 3, placeholder: 'Description (optional)' });
     description.setAttribute('aria-label', 'Description');
-    const destination = group('to', 'What are you uploading?', [['workshop', 'Workshop'], ['screenshot', 'Screenshot'], ['guide', 'Guide']]);
+    const destination = group('to', 'What are you uploading?', [['workshop', 'Workshop'], ['screenshot', 'Screenshot'], ['guide', 'Guide'], ['video', 'Video']]);
     const visibility = group('who', 'Visibility', [['0', 'Public'], ['1', 'Friends only'], ['2', 'Hidden']]);
     const start = make('button', { type: 'button', className: 'go' }, 'Upload'), close = make('button', { type: 'button', className: 'quiet' }, 'Close');
     const cancel = make('button', { type: 'button', className: 'cancel', hidden: true }, 'Cancel'); // shown only while a batch runs

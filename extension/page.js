@@ -105,7 +105,7 @@
   // A frame is: 4 bytes message code (top bit set = protobuf), 4 bytes header length, header, body.
   const CLOUD_APP = 767;     // the app under which Steam keeps the uploaded image
   // Where the image is published: the app it is filed under and the kind of item (EWorkshopFileType: 0 = Workshop item, 5 = screenshot, 9 = guide).
-  const DESTINATIONS = { workshop: { consumer_app_id: 480, file_type: 0 }, screenshot: { consumer_app_id: 767, file_type: 5 }, guide: { consumer_app_id: 480, file_type: 9 } };
+  const DESTINATIONS = { workshop: { consumer_app_id: 480, file_type: 0 }, screenshot: { consumer_app_id: 767, file_type: 5 }, guide: { consumer_app_id: 480, file_type: 9 }, video: { consumer_app_id: 480, file_type: 4 } };
   const REPLY_TIMEOUT_MS = 45000;
 
   const readU32 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0, true);

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Artwork Profiles Uploader",
-  "version": "8.19",
+  "version": "8.20",
   "minimum_chrome_version": "111",
-  "description": "Publishes images for Steam profile showcases: Workshop, Screenshot, Guide and long Artwork",
+  "description": "Publishes images for Steam profile showcases: Workshop, Screenshot, Guide, Video and long Artwork",
   "optional_host_permissions": [
     "https://*.storage.googleapis.com/*",
     "https://*.amazonaws.com/*",

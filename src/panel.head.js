@@ -71,7 +71,11 @@
     signal?.addEventListener('abort', onCancel);
     let response;
     try { response = await fetch(target.href, { method: 'PUT', headers, body: data, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: stop.signal }); }
-    catch (error) { throw signal?.aborted ? cancelledError(true) : new Error('upload failed: ' + (error && error.message)); }
+    catch (error) {
+      if (signal?.aborted) throw cancelledError(true);
+      // No answer at all (connection dropped or refused): network marks it as worth another try. Not after the 5-minute limit.
+      throw Object.assign(new Error('upload failed: ' + (error && error.message) + ' (' + target.hostname + ')'), { network: error?.name !== 'TimeoutError' });
+    }
     finally { clearTimeout(timer); signal?.removeEventListener('abort', onCancel); }
     if (!response.ok) {
       // Show the start of the storage server's own explanation; the log cleans the text before printing it.

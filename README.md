@@ -1,6 +1,6 @@
 # Artwork Profiles Uploader
 
-A small Chrome extension (and a no-extension console variant) that publishes GIF, PNG and JPG art to Steam profile showcases: Workshop, Screenshot, Guide and long Artwork.
+A small Chrome extension (and a no-extension console variant) that publishes GIF, PNG and JPG art to Steam profile showcases: Workshop, Screenshot, Guide, Video and long Artwork.
 
 > **Unofficial.** Not affiliated with or endorsed by Valve. It speaks Steam's internal client protocol from a browser page. Valve can block this route or act against accounts that use it. Use at your own risk.
 
@@ -11,9 +11,9 @@ Steam Chat in the browser already holds a logged-in connection to Steam. For eac
 1. asks Steam Cloud for an upload address (`Cloud.BeginHTTPUpload`, described in Valve's own Web API documentation);
 2. sends the file to that address with an HTTP PUT;
 3. confirms the upload (`Cloud.CommitHTTPUpload`);
-4. asks Steam to publish it: as a Workshop item under app 480 (**Workshop showcase**), as a screenshot under app 767 (**Screenshot showcase**), or as a guide under app 480 (**Guide showcase**).
+4. asks Steam to publish it: as a Workshop item under app 480 (**Workshop showcase**), as a screenshot under app 767 (**Screenshot showcase**), as a guide under app 480 (**Guide showcase**), or as a video under app 480 (**Video showcase**; Steam draws its own Play button over these).
 
-Two things are done to every upload: the last byte of a GIF is changed from `3B` to `21` (the "long image" trick; the file on disk is not touched), and the title is made of invisible characters.
+Two things are done to every upload: the last byte of a GIF (`3B`) or PNG (`82`) is changed to `21` (the "long image" trick; the file on disk is not touched), and the title is made of invisible characters.
 
 | File | Role |
 |---|---|
@@ -40,7 +40,7 @@ Artwork does not go through the route above. The link at the bottom of the panel
 
 At most 5 files per batch; click the box or drop the files onto it. Leave **Title** empty for an invisible title (part N gets N invisible characters, which keeps the parts apart); a title of your own is given to every file in the batch. **Description** is optional. The links to published items in the log are clickable.
 
-Try **Hidden** with one small file first. If you see `FAILED`, do not click Upload again blindly: read the message.
+Try **Hidden** with one small file first. If you see `FAILED`, do not click Upload again blindly: read the message. A connection to Steam's storage that drops is retried on its own (up to 6 tries); nothing is published until the file has arrived.
 
 **Keep one copy installed.** To update a folder you loaded unpacked, replace the files in that same folder and press the reload arrow in `chrome://extensions`; do not load a second folder. If you install the Chrome Web Store version, remove the unpacked one. When the panel finds a second copy, it says so and keeps **Upload** off, because with two copies each file would be published twice.
 

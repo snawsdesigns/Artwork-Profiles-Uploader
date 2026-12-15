@@ -12,6 +12,8 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyo
 fs.mkdirSync(tmp('files'));
 const GIF = Buffer.from('474946383961010001008000000000ffffff2c00000000010001000002024401003b', 'hex'); // 1x1 GIF, ends with 3B
 for (const name of ['1.gif', '2.gif', '10.gif']) fs.writeFileSync(tmp('files', name), GIF);
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082', 'hex'); // 1x1 PNG, ends with 82
+fs.writeFileSync(tmp('files', '1.png'), PNG);
 fs.writeFileSync(tmp('files', 'notes.txt'), 'x');
 fs.writeFileSync(tmp('files', 'big.gif'), Buffer.alloc(5 * 1024 * 1024 + 1));
 fs.mkdirSync(tmp('many')); for (let i = 1; i <= 43; i++) fs.writeFileSync(tmp('many', i + '.gif'), GIF);
@@ -70,12 +72,13 @@ function installFakeSteam() {
 }
 
 (async () => {
-  const received = []; let failAt = 0, seen = 0; // failAt: which of the next uploads the storage server refuses
+  const received = []; let failAt = 0, seen = 0, drop = 0; // failAt: which of the next uploads the storage server refuses; drop: how many to cut off with no answer
   const storage = https.createServer({ key: fs.readFileSync(tmp('key.pem')), cert: fs.readFileSync(tmp('cert.pem')) }, (req, res) => {
     const chunks = [];
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
       received.push({ host: req.headers.host, url: req.url, type: req.headers['content-type'], cookie: req.headers.cookie, auth: req.headers.authorization, referer: req.headers.referer, body: Buffer.concat(chunks) });
+      if (drop > 0) { drop--; req.socket.destroy(); return; } // a dropped connection: the browser reports "Failed to fetch"
       if (req.url.startsWith('/slow')) { res.writeHead(403); res.write('x'); return; }
       if (req.url.startsWith('/hang')) { setTimeout(() => res.destroy(), 20000); return; } // never answers, so Cancel can be tried during an upload
       if ((failAt && ++seen === failAt) || req.url.startsWith('/deny')) res.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code>\n<Message>The   signature does not match</Message></Error>'); else if (req.url.startsWith('/redirect')) res.writeHead(307, { Location: 'https://steamcloud-other.storage.googleapis.com/stolen' }).end(); else res.writeHead(200).end();
@@ -201,6 +204,10 @@ function installFakeSteam() {
   check('a storage refusal shows the reason the server gave', /storage answered HTTP 403: <Error><Code>SignatureDoesNotMatch<\/Code> <Message>The signature does not match/.test(log), failure(log));
   check('after a failure the files stay chosen', (await ui.locator('ul li').count()) === 2);
   await page.evaluate(() => { fake.path = null; fake.titles = []; });
+  drop = 2; await page.evaluate(() => { fake.host = ''; fake.path = ''; }); log = await run(['1.gif'], 1); drop = 0;
+  check('a dropped connection to storage is retried on its own and the file is published', /DONE:/.test(log) && (log.match(/trying again \([23] of 6\)/g) || []).length === 2 && !/FAILED/.test(log), log.slice(0, 300));
+  drop = 99; log = await run(['1.gif'], 1); drop = 0;
+  check('after 6 dropped tries it stops, names the storage host and says nothing was published', /trying again \(6 of 6\)/.test(log) && /FAILED: 1\.gif: upload failed: .*\((steamcloud-[a-z0-9.-]+)\)/.test(log) && /This file was not published/.test(log) && !/DONE:|Stopped while publishing/.test(log), log.slice(-300));
   failAt = 2; seen = 0; log = await run(['1.gif', '2.gif', '10.gif'], 3); failAt = 0;
   check('after a failure halfway, the published file leaves the list', /DONE:/.test(log) && (await ui.locator('ul li').count()) === 2 && (await ui.locator('ul li b').first().textContent()) === '2.gif', log.slice(-160));
   await page.evaluate(() => { fake.titles = []; fake.sent = []; }); const before = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
@@ -352,7 +359,12 @@ function installFakeSteam() {
   await ui.locator('label', { hasText: 'Guide' }).click(); log = await run(['1.gif'], 1);
   const guide = await page.evaluate(() => fake.publish);
   check('guide option: published under 480 as file type 9', /DONE:/.test(log) && guide.consumer_app_id === 480 && guide.file_type === 9 && guide.app_id === 767, JSON.stringify(guide));
-  check('only screenshots get the size change (not guides or Workshop items)', (await page.evaluate(() => fake.updates.length)) === 0);
+  await ui.locator('label', { hasText: 'Video' }).click(); log = await run(['1.gif'], 1);
+  const video = await page.evaluate(() => fake.publish);
+  check('video option: published under 480 as file type 4', /DONE:/.test(log) && video.consumer_app_id === 480 && video.file_type === 4 && video.app_id === 767, JSON.stringify(video));
+  check('only screenshots get the size change (not guides, videos or Workshop items)', (await page.evaluate(() => fake.updates.length)) === 0);
+  count = received.length; log = await run(['1.png'], 1);
+  check('a PNG is sent ending in 21 instead of 82, otherwise unchanged', /DONE:/.test(log) && received.length === count + 1 && received.at(-1).body.length === PNG.length && received.at(-1).body.at(-1) === 0x21 && received.at(-1).body.subarray(0, -1).equals(PNG.subarray(0, -1)), log.slice(-80));
   const count0 = received.length;
   const artPage = await context.newPage();
   await artPage.route('https://steamcommunity.com/sharedfiles/edititem/767/3/**', route => route.fulfill({ status: 200, contentType: 'text/html', body:
