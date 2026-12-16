@@ -32,7 +32,10 @@
       "js": [
         "frame.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "include_globs": [
+        "*swu*"
+      ]
     },
     {
       "matches": [
@@ -42,7 +45,10 @@
         "page.js"
       ],
       "world": "MAIN",
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "include_globs": [
+        "*swu*"
+      ]
     },
     {
       "matches": [
@@ -63,7 +69,8 @@
       ],
       "matches": [
         "https://steamcommunity.com/*"
-      ]
+      ],
+      "use_dynamic_url": true
     }
   ],
   "icons": {

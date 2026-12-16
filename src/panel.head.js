@@ -47,6 +47,8 @@
     return null;
   }
 
+  const RETRY_STATUSES = [408, 429, 500, 502, 503, 504]; // answers from the storage server that are worth another try
+
   // Sends the file to Steam's storage. No cookies, no redirects (a redirect would dodge the address check), and a time limit.
   // Reads at most `limit` bytes of an answer and gives up after 5 seconds, so a hostile server cannot stall the queue or fill memory.
   async function firstBytes(response, limit) {
@@ -73,13 +75,15 @@
     try { response = await fetch(target.href, { method: 'PUT', headers, body: data, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: stop.signal }); }
     catch (error) {
       if (signal?.aborted) throw cancelledError(true);
-      // No answer at all (connection dropped or refused): network marks it as worth another try. Not after the 5-minute limit.
-      throw Object.assign(new Error('upload failed: ' + (error && error.message) + ' (' + target.hostname + ')'), { network: error?.name !== 'TimeoutError' });
+      // No answer at all (connection dropped or refused): retry marks it as worth another try. Not after the 5-minute limit.
+      throw Object.assign(new Error('upload failed: ' + (error && error.message) + ' (' + target.hostname + ')'), { retry: error?.name !== 'TimeoutError' });
     }
     finally { clearTimeout(timer); signal?.removeEventListener('abort', onCancel); }
     if (!response.ok) {
       // Show the start of the storage server's own explanation; the log cleans the text before printing it.
       const reason = (await firstBytes(response, 4096)).replace(/\s+/g, ' ').trim().slice(0, 200);
-      throw new Error('storage answered HTTP ' + response.status + (reason ? ': ' + reason : ''));
+      // A busy or briefly failing server (Amazon's SlowDown, Azure's ServerBusy, a gateway error) usually works a moment later.
+      // A refusal (403 and the like) would only be refused again, so it is not retried.
+      throw Object.assign(new Error('storage answered HTTP ' + response.status + (reason ? ': ' + reason : '') + ' (' + target.hostname + ')'), { retry: RETRY_STATUSES.includes(response.status) });
     }
   }

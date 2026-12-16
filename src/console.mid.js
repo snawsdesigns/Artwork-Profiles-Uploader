@@ -34,7 +34,8 @@
       signal?.addEventListener('abort', onCancel);
       copy.addEventListener('click', () => { box.select(); navigator.clipboard.writeText(command).catch(() => {}); });
       done.addEventListener('click', event => { if (event.isTrusted) settle(resolve); });
-      cancel.addEventListener('click', event => { if (event.isTrusted) settle(reject, new Error('cancelled')); });
+      // Same as the batch's Cancel: the command may already have been run, so Steam is told the upload was abandoned.
+      cancel.addEventListener('click', event => { if (event.isTrusted) settle(reject, cancelledError(true)); });
       slot.replaceChildren('Run this in PowerShell (not in cmd); it must print 200 or 201:', box, copy, ' ', done, ' ', cancel);
     });
   }

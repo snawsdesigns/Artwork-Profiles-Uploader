@@ -17,12 +17,12 @@ Two things are done to every upload: the last byte of a GIF (`3B`) or PNG (`82`)
 
 | File | Role |
 |---|---|
-| `extension/bg.js` | One line: the toolbar button opens Steam Chat with the uploader. |
+| `extension/bg.js` | The toolbar button: opens Steam Chat with the uploader, or brings an uploader tab that is already open forward (reloading it if its panel was closed). |
 | `extension/frame.js` | Puts the panel into the Steam page as a frame and passes messages between the panel and `page.js`. |
 | `extension/panel.html`, `panel.js` | The panel. It is a page of the extension itself, so scripts in the Steam page cannot read or click it. It reads the files, checks the upload address and headers, and does the PUT. |
 | `extension/page.js` | Runs in the Steam page. Encodes and sends the four Steam requests; never sees file contents. Refuses requests the uploader itself would never make. |
-| `extension/artwork.js` | Runs only on Steam's own artwork upload page. Sets the hidden size fields to 1000 × 1 (the long artwork trick from the Steam guides). The file is sent by Steam's own form; this script sends nothing. |
-| `console/artwork.js` | The same trick as a snippet to paste into DevTools, without the extension. |
+| `extension/artwork.js` | Runs only on Steam's own artwork upload page. Sets the hidden size fields to 1000 × 1 (the long artwork trick from the Steam guides), and has a button for an invisible title. The file is sent by Steam's own form; this script sends nothing. |
+| `console/artwork.js` | The same trick as a snippet to paste into DevTools, without the extension: the 1000 by 1 size and the last byte of a GIF or PNG. |
 | `console/console.js` | Variant without an extension: paste into DevTools; step 2 is done by hand with `curl.exe` in **PowerShell**. |
 | `store/` | Everything for the Chrome Web Store: pictures (128×128 store icon, 1280×800 screenshot, 440×280 small promo tile, 1400×560 marquee, 662×662 icon source), the listing texts (`LISTING.md`), the privacy policy (`PRIVACY.md`) and publishing steps (`HOW-TO-PUBLISH.md`). Not part of the extension. |
 | `src/`, `build.cjs` | The source. `page.js`, `panel.js` and `console.js` are built from the shared parts in `src/` by `node build.cjs` (no dependencies), so the Steam protocol code and the panel exist once. Edit `src/`, never the built files. |
@@ -71,7 +71,7 @@ The extension has no servers of its own, collects nothing and stores nothing. Fu
 
 ## Tests
 
-`node tests/offline-test.cjs` runs the extension and the console variant in a real Chromium against a fake Steam page and a fake storage server on 127.0.0.1. It needs Node, Playwright with Chromium, and `openssl`. It does not cover the real Steam servers.
+`node tests/offline-test.cjs` runs the extension and the console variant in a real Chromium against a fake Steam page and a fake storage server on 127.0.0.1 (the fake Steam connection is a real WebSocket to that server). It needs Node, Playwright with Chromium, and `openssl`. It does not cover the real Steam servers.
 
 ## Where the protocol comes from
 

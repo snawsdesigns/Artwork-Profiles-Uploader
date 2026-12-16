@@ -4,7 +4,9 @@
 (() => {
   'use strict';
   if (window !== top || !new URLSearchParams(location.search).has('swu')) return; // the normal chat is left alone
-  const PANEL_URL = chrome.runtime.getURL('panel.html'), PANEL_ORIGIN = new URL(PANEL_URL).origin;
+  // The panel is loaded from a per-session address (use_dynamic_url, so other pages cannot probe whether the extension
+  // is installed), but it runs under the extension's own origin, so that is what its messages are checked against.
+  const PANEL_URL = chrome.runtime.getURL('panel.html'), PANEL_ORIGIN = 'chrome-extension://' + chrome.runtime.id;
 
   // A frame already here comes from another installed copy of this extension. It is replaced, and the panel is told,
   // so it can ask you to keep one copy: with two, each file would be published twice.
@@ -19,6 +21,11 @@
     observer.disconnect();
     window.postMessage({ to: 'artwork-profiles-uploader/page', op: 'stop' }, location.origin);
   }).observe(document.body, { childList: true });
+
+  // The toolbar button asks whether this tab still shows the panel (bg.js), to bring it forward instead of opening another tab.
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id === chrome.runtime.id && !sender.tab && message === 'artwork-profiles-uploader/is-open') reply(frame.isConnected);
+  });
 
   addEventListener('message', event => {
     const message = event.data;

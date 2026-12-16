@@ -108,7 +108,7 @@
   // ===== Talking to Steam over the connection Steam Chat already has =====
   // A frame is: 4 bytes message code (top bit set = protobuf), 4 bytes header length, header, body.
   const CLOUD_APP = 767;     // the app under which Steam keeps the uploaded image
-  // Where the image is published: the app it is filed under and the kind of item (EWorkshopFileType: 0 = Workshop item, 5 = screenshot, 9 = guide).
+  // Where the image is published: the app it is filed under and the kind of item (EWorkshopFileType: 0 = Workshop item, 4 = video, 5 = screenshot, 9 = guide).
   const DESTINATIONS = { workshop: { consumer_app_id: 480, file_type: 0 }, screenshot: { consumer_app_id: 767, file_type: 5 }, guide: { consumer_app_id: 480, file_type: 9 }, video: { consumer_app_id: 480, file_type: 4 } };
   const REPLY_TIMEOUT_MS = 45000;
 
@@ -129,40 +129,71 @@
     return out;
   }
 
-  // Looks inside one incoming frame for the reply to our job. Anything else is ignored and not kept.
-  async function findReply(frame, jobId, depth = 0) {
-    if (depth > 4 || frame.length < 8) return null;
+  // Looks inside one incoming frame for replies to jobs that are waiting, and adds them to `found`.
+  // Anything else is ignored and not kept.
+  async function findReplies(frame, found, depth = 0) {
+    if (depth > 4 || frame.length < 8) return;
     const code = readU32(frame, 0) & ~PROTO_FLAG, headerEnd = 8 + readU32(frame, 4);
-    if (headerEnd > frame.length) return null;
+    if (headerEnd > frame.length) return;
     if (code === EMSG.Multi) { // several frames packed into one, optionally gzipped
       const multi = pbDecode(Multi, frame.subarray(headerEnd));
-      if (!multi.message_body) return null;
+      if (!multi.message_body) return;
       const packed = multi.size_unzipped ? await gunzip(multi.message_body) : multi.message_body;
       for (let at = 0; at + 4 <= packed.length;) {
         const size = readU32(packed, at); at += 4;
         if (size > packed.length - at) break;
         if (size === 0) continue;
-        const found = await findReply(packed.subarray(at, at + size), jobId, depth + 1).catch(() => null); // a damaged neighbour must not hide ours
-        if (found) return found;
+        await findReplies(packed.subarray(at, at + size), found, depth + 1).catch(() => {}); // a damaged neighbour must not hide ours
         at += size;
       }
-      return null;
+      return;
     }
     const header = pbDecode(Header, frame.subarray(8, headerEnd));
-    if (header.jobid_target !== jobId) return null;
-    return { code, eresult: header.eresult ?? 0, body: frame.subarray(headerEnd) };
+    if (waiting.has(header.jobid_target)) found.push({ jobId: header.jobid_target, code, eresult: header.eresult ?? 0, body: frame.subarray(headerEnd) });
   }
 
-  // Sends one request and waits for its reply. The listener exists only while the request is pending.
+  // Requests waiting for a reply, by job id. One listener serves them all, so each incoming frame is read once
+  // however many requests wait; it is on the connection only while something waits.
+  const waiting = new Map();
+  let listening = null; // the connection the listener is on
+  const onFrame = async event => {
+    // Only real frames from the connection count: an event made up by a script on the page (dispatchEvent) is not trusted.
+    if (!event.isTrusted) return;
+    try {
+      const data = event.data instanceof Blob ? await event.data.arrayBuffer() : event.data;
+      if (!(data instanceof ArrayBuffer)) return;
+      const found = [];
+      await findReplies(new Uint8Array(data), found);
+      for (const reply of found) waiting.get(reply.jobId)?.finish(true, reply);
+    } catch { /* not a frame we can read: not ours */ }
+  };
+  // A close only ends the waiting, so it is accepted from anyone: the worst a fake one can do is stop an upload.
+  const onClose = () => { for (const job of [...waiting.values()]) job.finish(false, new Error('the Steam connection closed')); };
+  const unlisten = () => {
+    if (!listening) return;
+    listening.removeEventListener('message', onFrame); listening.removeEventListener('close', onClose); listening = null;
+  };
+  const listen = socket => {
+    if (listening === socket) return;
+    // Steam opened a new connection: what waits on the old one will not be answered here.
+    if (listening) onClose();
+    socket.addEventListener('message', onFrame); socket.addEventListener('close', onClose); listening = socket;
+  };
+
+  // Sends one request and waits for its reply.
   // Errors from before a request leaves for Steam carry notSent, so the panel knows Steam never saw it.
   const notSent = message => Object.assign(new Error(message), { notSent: true });
+  const CHANGED = 'Steam changed its page; this extension needs an update';
   function request(code, schema, message, method) {
     const cm = window.g_FriendsUIApp?.m_CMInterface;
-    if (cm && (typeof cm.BIsConnected !== 'function' || !('m_bLoggedOn' in cm))) return Promise.reject(notSent('Steam changed its page; this extension needs an update'));
+    if (cm && (typeof cm.BIsConnected !== 'function' || !('m_bLoggedOn' in cm))) return Promise.reject(notSent(CHANGED));
     if (!cm || !cm.BIsConnected() || !cm.m_bLoggedOn) return Promise.reject(notSent('Steam Chat is not connected yet (wait for the friends list)'));
     // If Steam renames the parts of its page this relies on, say so instead of waiting forever.
-    if (typeof cm.m_steamid?.ConvertTo64BitString !== 'function' || !Number.isInteger(cm.m_Session?.m_nSessionID) || !('m_Socket' in cm)) return Promise.reject(notSent('Steam changed its page; this extension needs an update'));
+    if (typeof cm.m_steamid?.ConvertTo64BitString !== 'function' || !Number.isInteger(cm.m_Session?.m_nSessionID) || !('m_Socket' in cm)) return Promise.reject(notSent(CHANGED));
     const socket = cm.m_Socket;
+    // Steam's connection is a real WebSocket. Anything else in its place (put there by a script on the page, or by a
+    // change on Steam's side) is not talked to.
+    if (socket && !(socket instanceof WebSocket)) return Promise.reject(notSent(CHANGED));
     if (!socket || socket.readyState !== 1) return Promise.reject(notSent('the Steam connection is closed'));
     const jobId = (crypto.getRandomValues(new BigUint64Array(1))[0] >> 1n).toString();
     const header = pbEncode(Header, {
@@ -174,19 +205,16 @@
     view.setUint32(0, (code | PROTO_FLAG) >>> 0, true); view.setUint32(4, header.length, true);
     frame.set(header, 8); frame.set(body, 8 + header.length);
     return new Promise((resolve, reject) => {
-      const finish = (fn, value) => { clearTimeout(timer); socket.removeEventListener('message', onFrame); socket.removeEventListener('close', onClose); fn(value); };
-      const onClose = () => finish(reject, new Error('the Steam connection closed'));
-      const onFrame = async event => {
-        try {
-          const data = event.data instanceof Blob ? await event.data.arrayBuffer() : event.data;
-          if (!(data instanceof ArrayBuffer)) return;
-          const reply = await findReply(new Uint8Array(data), jobId);
-          if (reply) finish(resolve, reply);
-        } catch { /* not a frame we can read: not ours */ }
+      const finish = (ok, value) => {
+        if (!waiting.has(jobId)) return; // already answered
+        clearTimeout(timer); waiting.delete(jobId);
+        if (waiting.size === 0) unlisten();
+        (ok ? resolve : reject)(value);
       };
-      const timer = setTimeout(() => finish(reject, new Error('Steam did not answer in 45 seconds')), REPLY_TIMEOUT_MS);
-      socket.addEventListener('message', onFrame); socket.addEventListener('close', onClose);
-      try { socket.send(frame); } catch (error) { finish(reject, notSent(String(error && error.message))); }
+      const timer = setTimeout(() => finish(false, new Error('Steam did not answer in 45 seconds')), REPLY_TIMEOUT_MS);
+      listen(socket);
+      waiting.set(jobId, { finish });
+      try { socket.send(frame); } catch (error) { finish(false, notSent(String(error && error.message))); }
     });
   }
   const callService = (method, schema, message) => request(EMSG.ServiceMethodCallFromClient, schema, message, method);
@@ -294,13 +322,15 @@
       signal?.addEventListener('abort', onCancel);
       copy.addEventListener('click', () => { box.select(); navigator.clipboard.writeText(command).catch(() => {}); });
       done.addEventListener('click', event => { if (event.isTrusted) settle(resolve); });
-      cancel.addEventListener('click', event => { if (event.isTrusted) settle(reject, new Error('cancelled')); });
+      // Same as the batch's Cancel: the command may already have been run, so Steam is told the upload was abandoned.
+      cancel.addEventListener('click', event => { if (event.isTrusted) settle(reject, cancelledError(true)); });
       slot.replaceChildren('Run this in PowerShell (not in cmd); it must print 200 or 201:', box, copy, ' ', done, ' ', cancel);
     });
   }
 
   // ===== Upload queue and panel =====
   const SIZE_LIMIT = 5 * 1024 * 1024, BATCH_LIMIT = 5, BLANK = 'ㅤ'; // the title of part N is N blank characters
+  const LOG_LIMIT = 500; // lines kept in the log
   const DESTINATION_NAMES = { workshop: 'a Workshop item', screenshot: 'a screenshot', guide: 'a guide', video: 'a video' };
   // File names are shown without control characters and without characters that reverse the reading direction.
   const tidyName = name => name.replace(/[\u0000-\u001f\u007f\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, '?').slice(0, 120);
@@ -341,6 +371,18 @@
     signal?.addEventListener('abort', onCancel, { once: true });
   });
 
+  // What a file is, by its name, and whether its first bytes agree. Used when files are chosen and again before sending.
+  const kindOf = name => { const match = /\.(gif|png|jpe?g)$/i.exec(name); return match && (match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase()); };
+  const SIGNATURES = { gif: [0x47, 0x49, 0x46, 0x38], png: [0x89, 0x50, 0x4e, 0x47], jpg: [0xff, 0xd8, 0xff] };
+  // What the first bytes say the file really is (gif, png or jpg), or null for anything else.
+  const realKind = bytes => Object.keys(SIGNATURES).find(kind => SIGNATURES[kind].every((b, i) => bytes[i] === b)) || null;
+  // Returns why a file cannot be sent, or '' when it can; checks only what is known without reading the file.
+  const quickRefusal = file => !kindOf(file.name) ? 'only GIF, PNG and JPG files are supported'
+    : file.size === 0 ? 'the file is empty' : file.size > SIZE_LIMIT ? 'the file is larger than 5 MB' : '';
+  // Pictures saved from websites often carry the wrong extension (a "picture.jpg" that is a PNG): say how to fix it.
+  const notWhatItSays = (kind, actual) => actual ? 'the file is really a ' + actual.toUpperCase() + ', not a ' + kind.toUpperCase() + ': rename it to .' + actual + ' and choose it again'
+    : 'the file is not really a ' + kind.toUpperCase() + ' (its contents do not match its name)';
+
   // Steps 1 to 3: asks Steam where to put the file, sends it there and tells Steam it arrived.
   async function storeFile(data, sha, name, say, slot, signal) {
     say('step 1 of 4: asking Steam where to put the file');
@@ -354,9 +396,10 @@
       say('step 2 of 4: sending the file to ' + target.url.hostname);
       await put(target.url.href, target.headers, data, name, slot, signal);
     } catch (error) {
-      // Tell Steam the upload was abandoned. Not tied to Cancel, so it still goes out; after a Cancel it is not waited for.
+      // Tell Steam the upload was abandoned. Not tied to Cancel, so it still goes out. It is not waited for after a Cancel,
+      // nor before another try (on a bad connection that answer can take up to 45 seconds, and the next try does not need it).
       const abandon = steam('commit', { sha, name, ok: false }).catch(() => {});
-      if (!(error && error.cancelled)) await abandon;
+      if (!(error && (error.cancelled || error.retry))) await abandon;
       throw error;
     }
     say('step 3 of 4: telling Steam the file is there');
@@ -365,27 +408,30 @@
   }
 
   async function uploadOne(file, title, description, visibility, destination, say, slot, signal) {
-    const match = /\.(gif|png|jpe?g)$/i.exec(file.name);
-    if (!match) throw new Error('only GIF, PNG and JPG files are supported');
-    if (file.size > SIZE_LIMIT) throw new Error('the file is larger than 5 MB');
-    const kind = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const refusal = quickRefusal(file);
+    if (refusal) throw new Error(refusal);
+    const kind = kindOf(file.name);
     const data = new Uint8Array(await file.arrayBuffer());
+    // Also checked when the file is chosen, but Upload can be pressed before that check has finished.
+    const actual = realKind(data);
+    if (actual !== kind) throw new Error(notWhatItSays(kind, actual));
     // "Long image": a GIF normally ends with byte 3B and a PNG with 82; the copy sent ends with 21 instead (as on the
     // artwork page). JPG files and files that end otherwise are sent as they are. The file on disk is not changed.
     const usualEnd = { gif: 0x3b, png: 0x82 }[kind];
     if (usualEnd && data.length > 0 && data[data.length - 1] === usualEnd) data[data.length - 1] = 0x21;
     const sha = toHex(await crypto.subtle.digest('SHA-1', data));
     // Steps 1 to 3 put the file in Steam Cloud; nothing is published before step 4, so they can safely be done again.
-    // On a flaky connection the send to storage sometimes fails outright ("Failed to fetch"): it is then retried on its
-    // own, a few seconds later and with a fresh upload address, instead of making you press Upload again.
+    // On a flaky connection the send to storage sometimes fails outright ("Failed to fetch"), or the storage server is
+    // briefly busy (HTTP 5xx, 408, 429): it is then retried on its own, a few seconds later and with a fresh upload
+    // address, instead of making you press Upload again.
     const SEND_TRIES = 6;
     let name;
     for (let attempt = 1; ; attempt++) {
       name = 'upload_' + toHex(crypto.getRandomValues(new Uint8Array(8))) + '.' + kind;
       try { await storeFile(data, sha, name, say, slot, signal); break; }
       catch (error) {
-        if (!(error && error.network) || attempt >= SEND_TRIES || signal?.aborted) throw error;
-        say('note: the connection to Steam storage dropped (' + printable(error.message) + '), trying again (' + (attempt + 1) + ' of ' + SEND_TRIES + ')');
+        if (!(error && error.retry) || attempt >= SEND_TRIES || signal?.aborted) throw error;
+        say('note: sending to Steam storage did not work (' + printable(error.message) + '), trying again (' + (attempt + 1) + ' of ' + SEND_TRIES + ')');
         await pause(2000 * attempt, signal);
       }
     }
@@ -515,7 +561,9 @@
       // The address of a published item becomes a link. It is built here from digits only, never taken from the page.
       const item = /^(\s*DONE: )(https:\/\/steamcommunity\.com\/sharedfiles\/filedetails\/\?id=[0-9]{5,20})$/.exec(line);
       if (item) row.append(item[1], make('a', { href: item[2], target: '_blank', rel: 'noopener noreferrer' }, item[2]), '\n'); else row.append(line + '\n');
-      journal.append(row); journal.scrollTop = journal.scrollHeight;
+      journal.append(row);
+      while (journal.childElementCount > LOG_LIMIT) journal.firstElementChild.remove(); // a long session keeps only the latest lines
+      journal.scrollTop = journal.scrollHeight;
     };
 
     // The chosen files, in the order they will be published.
@@ -541,13 +589,29 @@
       }));
       tally.hidden = chosen.length < 2; count.textContent = chosen.length + ' files, published in this order';
     };
+    // Files that cannot be sent are left out as soon as they are chosen, not halfway through a batch. The type, size and
+    // emptiness are known at once; whether the contents match the name is checked just after, and such a file then
+    // leaves the list (uploadOne checks it again, for an Upload pressed before this check has finished).
+    let choice = 0; // which selection the contents check belongs to
     const choose = files => {
       if (busy) return;
       unsure = false;
       published = 0;
-      if (files.length > BATCH_LIMIT) { chosen = []; say('Choose no more than ' + BATCH_LIMIT + ' files at once. The selection was cleared.'); }
-      else chosen = Array.from(files).sort((a, b) => byName.compare(a.name, b.name));
+      if (files.length > BATCH_LIMIT) { chosen = []; say('Choose no more than ' + BATCH_LIMIT + ' files at once. The selection was cleared.'); showFiles(); return; }
+      const fine = [];
+      for (const file of Array.from(files)) {
+        const refusal = quickRefusal(file);
+        if (refusal) say('Skipped ' + tidyName(file.name) + ': ' + refusal + '.'); else fine.push(file);
+      }
+      chosen = fine.sort((a, b) => byName.compare(a.name, b.name));
       showFiles();
+      const mine = ++choice;
+      Promise.all(fine.map(async file => realKind(new Uint8Array(await file.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)))))).then(actual => {
+        const wrong = fine.filter((file, i) => actual[i] !== kindOf(file.name));
+        if (mine !== choice || busy || wrong.length === 0) return; // a newer selection, or a batch already running (uploadOne will refuse them)
+        for (const file of wrong) say('Skipped ' + tidyName(file.name) + ': ' + notWhatItSays(kindOf(file.name), actual[fine.indexOf(file)]) + '.');
+        chosen = chosen.filter(file => !wrong.includes(file)); showFiles();
+      });
     };
     picker.addEventListener('change', () => { choose(picker.files); picker.value = ''; });
     for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add('over'); });
@@ -567,17 +631,22 @@
       if (!event.isTrusted || !busy || !controller) return;
       cancel.disabled = true; cancel.textContent = 'Cancelling'; controller.abort();
     });
-    start.addEventListener('click', async event => {
-      if (!event.isTrusted || busy || asking || refusal) return; // a real click or key press only
+    // Reads what the batch will use, or returns a reason it cannot start.
+    const readForm = () => {
       const queue = chosen.slice();
-      if (queue.length === 0 || queue.length > BATCH_LIMIT) return say('Choose between 1 and ' + BATCH_LIMIT + ' files.');
+      if (queue.length === 0 || queue.length > BATCH_LIMIT) return { problem: 'Choose between 1 and ' + BATCH_LIMIT + ' files.' };
       const ownTitle = title.value.trim(), ownDescription = description.value.trim();
-      if (new TextEncoder().encode(ownTitle).length > 128) return say('The title is too long: Steam allows 128 bytes.');
-      if (new TextEncoder().encode(ownDescription).length > 8000) return say('The description is too long: Steam allows 8000 bytes.');
-      let doneNow = 0;
+      if (new TextEncoder().encode(ownTitle).length > 128) return { problem: 'The title is too long: Steam allows 128 bytes.' };
+      if (new TextEncoder().encode(ownDescription).length > 8000) return { problem: 'The description is too long: Steam allows 8000 bytes.' };
       const chosenVisibility = Number(visibility.value()), chosenDestination = destination.value();
       const now = JSON.stringify([ownTitle, ownDescription, chosenVisibility, chosenDestination]);
-      if ((published > 0 || unsure) && now !== settings) return say('To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.');
+      if ((published > 0 || unsure) && now !== settings) return { problem: 'To continue the stopped batch, keep the same title, description, type and visibility. To start over, press Remove all.' };
+      return { queue, ownTitle, ownDescription, chosenVisibility, chosenDestination, now };
+    };
+    start.addEventListener('click', async event => {
+      if (!event.isTrusted || busy || asking || refusal) return; // a real click or key press only
+      let form = readForm();
+      if (form.problem) return say(form.problem); // nothing to send: no need to ask for access
       if (askAccess) {
         // Access to Steam's storage is asked for only when it is needed. Chrome shows its prompt the first time;
         // once allowed, this returns at once. Nothing above awaits, so this still counts as part of the click.
@@ -585,7 +654,12 @@
         let allowed = false;
         try { allowed = await askAccess(); } finally { asking = false; }
         if (!allowed) return say("Upload needs Chrome's permission to send your files to Steam's storage (Google Cloud, Amazon S3 or Microsoft Azure, whichever Steam picks). Press Upload again and choose Allow.");
+        // The panel could still be used while Chrome's prompt was open: what is sent is what it shows now, not what it showed before.
+        form = readForm();
+        if (form.problem) return say(form.problem);
       }
+      const { queue, ownTitle, ownDescription, chosenVisibility, chosenDestination, now } = form;
+      let doneNow = 0;
       settings = now; unsure = false;
       controller = new AbortController();
       setBusy(true); // nothing can be changed while the batch runs
