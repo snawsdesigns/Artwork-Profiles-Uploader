@@ -1,6 +1,6 @@
 # Privacy policy: Artwork Profiles Uploader
 
-Last updated: 4 December 2026 (version 8.9)
+Last updated: 16 December 2026 (version 8.20)
 
 Artwork Profiles Uploader is a browser extension that publishes images you choose to your own Steam profile showcases. This page explains what it does with data.
 
@@ -22,16 +22,21 @@ Only when you choose files and press **Upload**:
 | The title and description you type, the visibility and showcase type you pick | Steam, through the Steam Chat connection already open in your browser | To publish the item on your profile |
 | Your Steam ID (your account number) and the current session number, which the Steam Chat page already holds | Steam, in the same requests | Steam requires them to accept a request from your logged-in session |
 | The size and SHA-1 checksum of each file | Steam | Steam Cloud asks for them before it accepts a file |
+| The number of a screenshot it has just published | Steam | To ask Steam to record the screenshot's size as 1000 by 1, so it shows at full length in the Screenshot showcase |
 
 The upload to Steam Cloud storage is sent without cookies and without a referrer.
 
 ## What it looks at in Steam Chat
 
-To send its requests, the extension uses the connection to Steam that the Steam Chat page in your browser already has open: it reads the page's own record of that connection (whether you are logged in, your Steam ID, the session number). While it waits for Steam's answer to one of its own requests, it looks at the header of each message arriving on that connection only to recognise its answer. Everything else, including any chat or friends-list updates that arrive in the meantime, is ignored at once: it is not read further, kept or sent anywhere.
+To send its requests, the extension uses the connection to Steam that the Steam Chat page in your browser already has open: it reads the page's own record of that connection (whether you are logged in, your Steam ID, the session number). While it waits for Steam's answer to one of its own requests, it looks at the header of each message arriving on that connection only to recognise its answer. When several messages arrive bundled together (sometimes compressed), it unpacks the bundle only to read the headers inside. Everything else, including any chat or friends-list updates that arrive in the meantime, is ignored at once: it is not read further, kept or sent anywhere.
 
-On Steam's artwork upload page, the extension changes two hidden size fields of Steam's own form and the last byte of a GIF or PNG you choose there. The file is then sent by Steam's own form when you press Save; the extension sends nothing itself.
+On Steam's artwork upload page, the extension changes two hidden size fields of Steam's own form and the last byte of a GIF or PNG you choose there. If you press its "Use invisible title" button, it puts one blank character in the title box. The file is then sent by Steam's own form when you press Save; the extension sends nothing itself.
 
 What Steam does with your uploads is governed by Valve's own privacy policy and Steam Subscriber Agreement.
+
+## Toolbar button
+
+When you press the toolbar button, the extension asks your open tabs whether one is already the uploader (only that tab can answer), so it can bring it forward instead of opening another; the addresses and contents of your other tabs are not read.
 
 ## Links
 

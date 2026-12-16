@@ -11,6 +11,20 @@ const OUTPUTS = {
 // The version shown in the panel and in error lines comes from the manifest, so it has one source.
 const VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'extension', 'manifest.json'), 'utf8')).version;
 if (!/^[0-9]+(\.[0-9]+){0,3}$/.test(VERSION)) throw new Error('manifest.json: unexpected version ' + VERSION);
+// The storage hosts are named in three places that must agree: the manifest's optional permissions (asked for on the
+// first Upload), its page policy (connect-src, which lets the panel reach them) and storage.js (the address check).
+{
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'extension', 'manifest.json'), 'utf8'));
+  const allowed = (manifest.optional_host_permissions || []).map(origin => origin.replace(/\/\*$/, '')).sort();
+  const policy = (manifest.content_security_policy?.extension_pages || '').split(';').map(part => part.trim().split(/\s+/)).find(([name]) => name === 'connect-src') || [];
+  const reachable = policy.slice(1).sort();
+  if (JSON.stringify(allowed) !== JSON.stringify(reachable)) throw new Error('manifest.json: optional_host_permissions and connect-src name different hosts: ' + allowed.join(' ') + ' / ' + reachable.join(' '));
+  const storage = fs.readFileSync(path.join(__dirname, 'src', 'storage.js'), 'utf8');
+  for (const origin of allowed) {
+    const domain = origin.replace(/^https:\/\/\*\./, '');
+    if (!storage.includes(domain.replace(/\./g, '\\.') + '$')) throw new Error('src/storage.js has no address shape for ' + domain + ' (named in manifest.json)');
+  }
+}
 const checkOnly = process.argv.includes('--check');
 let stale = 0;
 for (const [output, parts] of Object.entries(OUTPUTS)) {

@@ -15,6 +15,9 @@ for (const name of ['1.gif', '2.gif', '10.gif']) fs.writeFileSync(tmp('files', n
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082', 'hex'); // 1x1 PNG, ends with 82
 fs.writeFileSync(tmp('files', '1.png'), PNG);
 fs.writeFileSync(tmp('files', 'notes.txt'), 'x');
+fs.writeFileSync(tmp('files', 'fake.gif'), 'not a picture'); // named like a GIF, but is not one
+fs.writeFileSync(tmp('files', 'empty.gif'), '');
+fs.writeFileSync(tmp('files', 'drawing.jpg'), PNG); // a PNG saved with the wrong extension, as pictures from websites often are
 fs.writeFileSync(tmp('files', 'big.gif'), Buffer.alloc(5 * 1024 * 1024 + 1));
 fs.mkdirSync(tmp('many')); for (let i = 1; i <= 43; i++) fs.writeFileSync(tmp('many', i + '.gif'), GIF);
 // Access to the storage hosts is an optional permission, granted in a Chrome prompt that a test cannot click.
@@ -29,12 +32,22 @@ const CODEC = pageSource.slice(pageSource.indexOf('// ===== Steam messages =====
 // Installed in a page: a stand-in for Steam Chat's logged-in connection. Behaviour is steered through window.fake.
 function installFakeSteam() {
   const fake = window.fake = { host: null, path: null, extraHeader: 'x-goog-meta-test', sent: [], titles: [], publish: null, nextItem: 3850000000n, flip: 0 };
-  const socket = new EventTarget(); socket.readyState = 1;
+  // A real WebSocket, to the test server, which sends back whatever it is given (see the "upgrade" handler below): the
+  // replies made here travel there and back, so they arrive as genuine frames from the connection, as Steam's do.
+  // Its send and readyState are replaced on the object itself, so the test can read the requests and close it at will.
+  const socket = new WebSocket('wss://steamcloud-eu-ams.storage.googleapis.com/echo');
+  socket.binaryType = 'arraybuffer';
+  const opened = new Promise(ready => socket.addEventListener('open', ready, { once: true }));
+  const sendReal = WebSocket.prototype.send.bind(socket);
+  Object.defineProperty(socket, 'readyState', { value: 1, writable: true, configurable: true });
+  window.realSocket = socket;
   const frame = (code, header, body) => {
     const h = pbEncode(Header, header), out = new Uint8Array(8 + h.length + body.length), view = new DataView(out.buffer);
     view.setUint32(0, (code | 0x80000000) >>> 0, true); view.setUint32(4, h.length, true); out.set(h, 8); out.set(body, 8 + h.length); return out;
   };
-  const deliver = bytes => setTimeout(() => socket.dispatchEvent(new MessageEvent('message', { data: bytes.buffer })), 5);
+  const deliver = bytes => opened.then(() => setTimeout(() => sendReal(bytes), 5));
+  // A reply made up by a script on the page (not from the connection): it must be ignored.
+  const forge = bytes => socket.dispatchEvent(new MessageEvent('message', { data: bytes.buffer }));
   const gzip = async bytes => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
   socket.send = async bytes => {
     const code = new DataView(bytes.buffer).getUint32(0, true) & 0x7fffffff, headerEnd = 8 + new DataView(bytes.buffer).getUint32(4, true);
@@ -44,6 +57,7 @@ function installFakeSteam() {
     deliver(frame(5, { jobid_target: '999' }, new Uint8Array([10, 3, 1, 2, 3]))); // unrelated traffic that must be ignored
     if (header.target_job_name === 'Cloud.BeginHTTPUpload#1') {
       if (fake.holdBegin) return; // the answer never comes, so Cancel can be tried while it is awaited
+      if (fake.forgeRefusal) { fake.forgeRefusal = false; forge(frame(147, { jobid_target: header.jobid_source, eresult: 2 }, new Uint8Array(0))); } // a fake "refused" before the real answer
       const host = fake.host || (fake.flip++ % 2 ? 'steamcloud-dub.s3.dualstack.eu-west-1.amazonaws.com' : 'steamcloud-eu-ams.storage.googleapis.com');
       deliver(frame(147, replyHeader, pbEncode(BeginUploadResponse, { url_host: host, url_path: fake.path || '/ugc/' + header.jobid_source + '?X-Goog-Signature=abc&x=1', use_https: true,
         request_headers: [{ name: 'Content-Type', value: 'image/gif' }, { name: 'Content-Length', value: '999' }, { name: fake.extraHeader, value: 'b' }] })));
@@ -52,7 +66,10 @@ function installFakeSteam() {
       const result = fake.updateResult; fake.updateResult = 0; // another result than 1 (OK) once, when set
       deliver(frame(147, { jobid_target: header.jobid_source, eresult: result || 1 }, new Uint8Array(0)));
     } else if (header.target_job_name === 'Cloud.CommitHTTPUpload#1') {
-      deliver(frame(147, replyHeader, pbEncode(CommitUploadResponse, { file_committed: true })));
+      const answer = () => deliver(frame(147, replyHeader, pbEncode(CommitUploadResponse, { file_committed: true })));
+      // abandonDelay: the answer to "upload abandoned" comes late, as on a bad connection
+      if (fake.abandonDelay && !pbDecode(CommitUploadRequest, body).transfer_succeeded) { setTimeout(answer, fake.abandonDelay); return; }
+      answer();
       if (fake.closeBeforePublish) { fake.closeBeforePublish = false; setTimeout(() => { socket.readyState = 3; }, 1); } // closes before the publish request can leave
     } else if (code === 7311) {
       fake.publish = pbDecode(PublishFileRequest, body); fake.titles.push(fake.publish.title);
@@ -72,16 +89,47 @@ function installFakeSteam() {
 }
 
 (async () => {
-  const received = []; let failAt = 0, seen = 0, drop = 0; // failAt: which of the next uploads the storage server refuses; drop: how many to cut off with no answer
+  const received = []; let failAt = 0, seen = 0, drop = 0, busy = 0; // failAt: which of the next uploads the storage server refuses; drop: how many to cut off with no answer; busy: how many to answer 503
   const storage = https.createServer({ key: fs.readFileSync(tmp('key.pem')), cert: fs.readFileSync(tmp('cert.pem')) }, (req, res) => {
     const chunks = [];
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
       received.push({ host: req.headers.host, url: req.url, type: req.headers['content-type'], cookie: req.headers.cookie, auth: req.headers.authorization, referer: req.headers.referer, body: Buffer.concat(chunks) });
       if (drop > 0) { drop--; req.socket.destroy(); return; } // a dropped connection: the browser reports "Failed to fetch"
+      if (busy > 0) { busy--; res.writeHead(503).end('<Error><Code>SlowDown</Code><Message>Please reduce your request rate.</Message></Error>'); return; }
       if (req.url.startsWith('/slow')) { res.writeHead(403); res.write('x'); return; }
       if (req.url.startsWith('/hang')) { setTimeout(() => res.destroy(), 20000); return; } // never answers, so Cancel can be tried during an upload
       if ((failAt && ++seen === failAt) || req.url.startsWith('/deny')) res.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code>\n<Message>The   signature does not match</Message></Error>'); else if (req.url.startsWith('/redirect')) res.writeHead(307, { Location: 'https://steamcloud-other.storage.googleapis.com/stolen' }).end(); else res.writeHead(200).end();
+    });
+  });
+  // The fake Steam connection's other end: a WebSocket that sends back every message it gets (see installFakeSteam).
+  // Only what the test needs: single, unfragmented text or binary messages.
+  storage.on('upgrade', (req, sock) => {
+    if (req.url !== '/echo') return sock.destroy();
+    const accept = require('crypto').createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    let pending = Buffer.alloc(0);
+    sock.on('error', () => {});
+    sock.on('data', chunk => {
+      pending = Buffer.concat([pending, chunk]);
+      for (;;) {
+        if (pending.length < 2) return;
+        const opcode = pending[0] & 15, masked = pending[1] & 128;
+        let length = pending[1] & 127, at = 2;
+        if (length === 126) { if (pending.length < 4) return; length = pending.readUInt16BE(2); at = 4; }
+        else if (length === 127) { if (pending.length < 10) return; length = Number(pending.readBigUInt64BE(2)); at = 10; }
+        const start = at + (masked ? 4 : 0);
+        if (pending.length < start + length) return;
+        const payload = Buffer.from(pending.subarray(start, start + length));
+        if (masked) for (let i = 0; i < payload.length; i++) payload[i] ^= pending[at + (i & 3)];
+        pending = pending.subarray(start + length);
+        if (opcode === 8) { sock.end(Buffer.from([0x88, 0])); return; }
+        if (opcode !== 1 && opcode !== 2) continue;
+        const head = payload.length < 126 ? Buffer.from([0x80 | opcode, payload.length])
+          : payload.length < 65536 ? Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 255])
+          : Buffer.concat([Buffer.from([0x80 | opcode, 127]), (b => (b.writeBigUInt64BE(BigInt(payload.length)), b))(Buffer.alloc(8))]);
+        sock.write(Buffer.concat([head, payload]));
+      }
     });
   });
   await new Promise(ready => storage.listen(8443, '127.0.0.1', ready));
@@ -90,10 +138,23 @@ function installFakeSteam() {
   const check = (name, pass, detail = '') => { results.push(!!pass); console.log((pass ? 'ok    ' : 'FAIL  ') + name + (detail ? '   [' + String(detail).replace(/\s+/g, ' ').slice(0, 150) + ']' : '')); };
   const context = await chromium.launchPersistentContext(tmp('profile'), { channel: 'chromium', headless: true, acceptDownloads: true, args: [
     `--disable-extensions-except=${GRANTED}`, `--load-extension=${GRANTED}`, '--ignore-certificate-errors', '--no-proxy-server',
+    // The fake Steam connection runs to 127.0.0.1 from a public page, which Chrome's local network checks would block.
+    '--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets',
     '--host-resolver-rules=MAP *.storage.googleapis.com 127.0.0.1:8443, MAP *.amazonaws.com 127.0.0.1:8443, MAP *.windows.net 127.0.0.1:8443, MAP * ~NOTFOUND'] });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
   check('extension loads', !!worker);
   check('built files match src/', require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'build.cjs'), '--check']).status === 0);
+  {
+    // A storage host added to the manifest's permissions alone (not to its page policy or storage.js) stops the build.
+    const dir = tmp('buildcheck');
+    for (const sub of ['extension', 'src']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'build.cjs'), path.join(dir, 'build.cjs'));
+    fs.copyFileSync(path.join(ROOT, 'src', 'storage.js'), path.join(dir, 'src', 'storage.js'));
+    const m = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')); m.optional_host_permissions.push('https://*.example.com/*');
+    fs.writeFileSync(path.join(dir, 'extension', 'manifest.json'), JSON.stringify(m));
+    const r = require('child_process').spawnSync(process.execPath, [path.join(dir, 'build.cjs'), '--check'], { encoding: 'utf8' });
+    check('the build stops when the manifest\'s storage hosts, its page policy and storage.js disagree', r.status !== 0 && /name different hosts/.test(r.stderr), r.stderr.split('\n').find(l => l.includes('Error')));
+  }
   const STUB = '<!doctype html><title>stub</title><body>stub</body>';
   // "twocopies": the page already holds the frame of another installed copy of the extension.
   await context.route('https://steamcommunity.com/**', route => route.fulfill({ status: 200, contentType: 'text/html',
@@ -208,6 +269,49 @@ function installFakeSteam() {
   check('a dropped connection to storage is retried on its own and the file is published', /DONE:/.test(log) && (log.match(/trying again \([23] of 6\)/g) || []).length === 2 && !/FAILED/.test(log), log.slice(0, 300));
   drop = 99; log = await run(['1.gif'], 1); drop = 0;
   check('after 6 dropped tries it stops, names the storage host and says nothing was published', /trying again \(6 of 6\)/.test(log) && /FAILED: 1\.gif: upload failed: .*\((steamcloud-[a-z0-9.-]+)\)/.test(log) && /This file was not published/.test(log) && !/DONE:|Stopped while publishing/.test(log), log.slice(-300));
+  busy = 2; log = await run(['1.gif'], 1); busy = 0;
+  check('a busy storage server (HTTP 503) is retried on its own and the file is published', /DONE:/.test(log) && /HTTP 503.*trying again \(2 of 6\)/.test(log) && /trying again \(3 of 6\)/.test(log) && !/FAILED/.test(log), log.slice(0, 300));
+  failAt = 1; seen = 0; log = await run(['1.gif'], 1); failAt = 0;
+  check('a refusal from storage (HTTP 403) is not retried', /FAILED: 1\.gif: storage answered HTTP 403/.test(log) && !/trying again/.test(log), log.slice(0, 300));
+  await page.evaluate(() => { fake.abandonDelay = 6000; }); busy = 1; // a 503 (a dropped connection on a reused connection is retried by Chrome itself, unseen)
+  const retryStart = Date.now(); log = await run(['1.gif'], 1); const retryTook = Date.now() - retryStart;
+  busy = 0; await page.evaluate(() => { fake.abandonDelay = 0; });
+  check('a retry does not wait for Steam to confirm the abandoned upload', /DONE:/.test(log) && /trying again \(2 of 6\)/.test(log) && retryTook < 5000, retryTook + ' ms ' + log);
+  await page.evaluate(() => { fake.forgeRefusal = true; }); log = await run(['1.gif'], 1);
+  check('a reply made up by a script on the page (not from the connection) is ignored', /DONE:/.test(log) && !/FAILED/.test(log), log.slice(-200));
+  await page.evaluate(() => { const cm = window.g_FriendsUIApp.m_CMInterface; window.keptSocket = cm.m_Socket; cm.m_Socket = Object.assign(new EventTarget(), { readyState: 1, send() {} }); });
+  log = await run(['1.gif'], 1);
+  await page.evaluate(() => { window.g_FriendsUIApp.m_CMInterface.m_Socket = window.keptSocket; });
+  check('something other than a real WebSocket in place of Steam\'s connection is not used', /FAILED: 1\.gif: Steam changed its page/.test(log) && /This file was not published/.test(log), log.slice(-200));
+  {
+    // What the Steam page can see and do: the frame's address is a per-session one, and the fixed address cannot be loaded.
+    const fixedId = new URL(worker.url()).host;
+    const shownSrc = await page.evaluate(() => document.getElementById('artwork-profiles-uploader').src);
+    await page.evaluate(url => { const probe = Object.assign(document.createElement('iframe'), { id: 'probe', src: url }); document.body.append(probe); }, 'chrome-extension://' + fixedId + '/panel.html');
+    await page.waitForTimeout(800);
+    const probeUrl = (await (await page.$('#probe')).contentFrame()).url();
+    await page.evaluate(() => document.getElementById('probe').remove());
+    check('the panel is loaded from a per-session address, and other pages cannot load it from the fixed one', new URL(shownSrc).host !== fixedId && !probeUrl.startsWith('chrome-extension://'), shownSrc + ' / probe: ' + probeUrl);
+  }
+  // Chrome's permission prompt is held open here, so the panel can be used meanwhile, then answered with Allow.
+  await ui.evaluate(() => {
+    window.realRequest = chrome.permissions.request;
+    const hold = () => new Promise(allow => { window.allowNow = allow; });
+    try { chrome.permissions.request = hold; } catch { /* read-only */ }
+    if (chrome.permissions.request !== hold) Object.defineProperty(chrome.permissions, 'request', { value: hold, configurable: true, writable: true });
+  });
+  await page.evaluate(() => { fake.titles = []; });
+  await ui.locator('input[type=file]').setInputFiles(['1.gif', '2.gif'].map(f => tmp('files', f)));
+  const raceMark = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
+  await waitFor(() => ui.evaluate(() => typeof window.allowNow === 'function'));
+  await ui.locator('button.remove').first().click(); await ui.locator('input[type=text]').fill('Late title');
+  await ui.evaluate(() => window.allowNow(true));
+  await waitFor(async () => /DONE:|FAILED|Choose/.test((await logText()).slice(raceMark))); await page.waitForTimeout(300);
+  check('a file removed and a title typed while Chrome asks for access: what is sent is what the panel shows after Allow',
+    JSON.stringify(await page.evaluate(() => fake.titles)) === '["Late title"]' && ((await logText()).slice(raceMark).match(/DONE:/g) || []).length === 1 && (await ui.locator('ul li').count()) === 0,
+    JSON.stringify(await page.evaluate(() => fake.titles)) + ' ' + (await logText()).slice(raceMark));
+  await ui.evaluate(() => { Object.defineProperty(chrome.permissions, 'request', { value: window.realRequest, configurable: true, writable: true }); delete window.allowNow; });
+  await ui.locator('input[type=text]').fill('');
   failAt = 2; seen = 0; log = await run(['1.gif', '2.gif', '10.gif'], 3); failAt = 0;
   check('after a failure halfway, the published file leaves the list', /DONE:/.test(log) && (await ui.locator('ul li').count()) === 2 && (await ui.locator('ul li b').first().textContent()) === '2.gif', log.slice(-160));
   await page.evaluate(() => { fake.titles = []; fake.sent = []; }); const before = (await logText()).length; await ui.locator('button', { hasText: 'Upload' }).click();
@@ -368,16 +472,20 @@ function installFakeSteam() {
   const count0 = received.length;
   const artPage = await context.newPage();
   await artPage.route('https://steamcommunity.com/sharedfiles/edititem/767/3/**', route => route.fulfill({ status: 200, contentType: 'text/html', body:
-    '<!doctype html><input type="file" id="other"><form id="f"><input type="file" id="file" name="file"><input type="hidden" id="image_width" name="image_width" value="0"><input type="hidden" id="image_height" name="image_height" value="0"></form><a id="save" href="#">Save</a>' +
-    '<script>file.onchange = () => { const w = document.getElementById("image_width"); if (w) { w.value = 640; document.getElementById("image_height").value = 3000; } }; save.onclick = () => { window.sent = Object.fromEntries(new FormData(f)); document.getElementById("file").files[0].arrayBuffer().then(b => { window.lastByte = new Uint8Array(b).at(-1); }); return false; };</script>' }));
+    '<!doctype html><input type="file" id="other"><form id="f"><input type="text" class="titleField" id="title" name="title" maxlength="128" value=""><input type="file" id="file" name="file"><input type="hidden" id="image_width" name="image_width" value="0"><input type="hidden" id="image_height" name="image_height" value="0"></form><a id="save" href="#">Save</a>' +
+    '<script>file.onchange = () => { const w = document.getElementById("image_width"); if (w) { w.value = 640; document.getElementById("image_height").value = 3000; } file.files[0].arrayBuffer().then(b => (window.seen ||= []).push(new Uint8Array(b).at(-1))); }; save.onclick = () => { window.sent = Object.fromEntries(new FormData(f)); document.getElementById("file").files[0].arrayBuffer().then(b => { window.lastByte = new Uint8Array(b).at(-1); }); return false; };</script>' }));
   await artPage.goto('https://steamcommunity.com/sharedfiles/edititem/767/3/');
   await artPage.getByText('Long artwork mode is on').waitFor();
   await artPage.locator('#file').setInputFiles(tmp('files', '1.gif')); await artPage.getByText('was changed to 21').waitFor(); await artPage.locator('#save').click(); await artPage.waitForFunction(() => 'lastByte' in window);
   const sentSize = await artPage.evaluate(() => [window.sent.image_width, window.sent.image_height]);
   check('artwork page: the Steam form is sent with width 1000, height 1 and a GIF ending in 21', sentSize[0] === '1000' && sentSize[1] === '1' && received.length === count0 && (await artPage.evaluate(() => window.lastByte)) === 0x21 && fs.readFileSync(tmp('files', '1.gif')).at(-1) === 0x3b, JSON.stringify(sentSize));
+  check('artwork page: Steam\'s own script is told about the changed file (it sees the copy ending in 21)', (await artPage.evaluate(() => window.seen || [])).includes(0x21), JSON.stringify(await artPage.evaluate(() => window.seen)));
   fs.writeFileSync(tmp('files', 'art.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 0xae, 0x42, 0x60, 0x82]));
   await artPage.evaluate(() => { delete window.lastByte; });
   await artPage.locator('#file').setInputFiles(tmp('files', 'art.png')); await artPage.getByText('art.png was changed to 21').waitFor(); await artPage.locator('#save').click(); await artPage.waitForFunction(() => 'lastByte' in window);
+  await artPage.evaluate(() => { delete window.lastByte; });
+  await artPage.getByRole('button', { name: 'Use invisible title' }).click(); await artPage.locator('#save').click(); await artPage.waitForFunction(() => 'lastByte' in window);
+  check('artwork page: "Use invisible title" puts one blank character in Steam\'s own title box, which the form then sends', (await artPage.evaluate(() => window.sent.title)) === 'ㅤ' && (await artPage.locator('#title').inputValue()) === 'ㅤ');
   check('artwork page: a PNG is sent ending in 21 too', (await artPage.evaluate(() => window.lastByte)) === 0x21 && fs.readFileSync(tmp('files', 'art.png')).at(-1) === 0x82);
   await artPage.locator('#other').setInputFiles(tmp('files', '1.gif')); await artPage.waitForTimeout(400);
   check('artwork page: a file field outside the artwork form is left alone', (await artPage.evaluate(async () => new Uint8Array(await document.getElementById('other').files[0].arrayBuffer()).at(-1))) === 0x3b);
@@ -389,6 +497,7 @@ function installFakeSteam() {
   await loose.locator('#other').setInputFiles(tmp('files', '1.gif')); await loose.locator('#file').setInputFiles(tmp('files', '2.gif')); await loose.getByText('was changed to 21').waitFor();
   const ends = await loose.evaluate(async () => Promise.all(['other', 'file'].map(async id => new Uint8Array(await document.getElementById(id).files[0].arrayBuffer()).at(-1))));
   check('artwork page without a form: only the file field next to the size fields is changed', ends[0] === 0x3b && ends[1] === 0x21, JSON.stringify(ends));
+  check('artwork page without a title box: no invisible-title button', (await loose.getByRole('button', { name: 'Use invisible title' }).count()) === 0);
   await loose.close();
   check('the panel links to the Steam artwork page', (await ui.locator('footer a').first().getAttribute('href')) === 'https://steamcommunity.com/sharedfiles/edititem/767/3/' && (await ui.locator('footer a').nth(1).getAttribute('href')) === 'https://www.snawsdesigns.com' && (await ui.locator('footer a').nth(2).getAttribute('href')) === 'https://discord.gg/ArtworkProfiles');
   await ui.locator('label', { hasText: 'Workshop' }).click(); await ui.locator('label', { hasText: 'Hidden' }).click(); log = await run(['1.gif'], 1);
@@ -406,6 +515,13 @@ function installFakeSteam() {
  count = received.length; await page.evaluate(() => { fake.sent = []; });
   log = await run(['notes.txt'], 1);
   check('other file types are refused before anything is sent', /only GIF, PNG and JPG/.test(log) && received.length === count, failure(log));
+  mark = (await logText()).length; await ui.locator('input[type=file]').setInputFiles(['fake.gif', 'empty.gif', 'drawing.jpg', '1.gif'].map(f => tmp('files', f)));
+  await waitFor(async () => /Skipped fake\.gif/.test((await logText()).slice(mark)));
+  log = (await logText()).slice(mark);
+  check('files that cannot be sent leave the list as soon as they are chosen, with the reason', /Skipped empty\.gif: the file is empty/.test(log) && /Skipped fake\.gif: the file is not really a GIF/.test(log)
+    && /Skipped drawing\.jpg: the file is really a PNG, not a JPG: rename it to \.png/.test(log)
+    && (await ui.locator('ul li b').allTextContents()).join() === '1.gif' && received.length === count, log);
+  await ui.locator('button.remove').first().click(); // one file left, so only its own Remove is shown
   log = await run(['big.gif'], 1);
   check('a file over 5 MB is refused before anything is sent', /larger than 5 MB/.test(log) && received.length === count && (await page.evaluate(() => fake.sent.length)) === 0, failure(log));
   log = await run(Array.from({ length: 6 }, (_, i) => tmp('many', (i + 1) + '.gif')), 1);
@@ -463,6 +579,28 @@ function installFakeSteam() {
   await panel2.click('button.confirm'); // "It printed 200 or 201"
   for (let i = 0; i < 100 && !/DONE:|FAILED/.test(await panel2.text('pre')); i++) await page2.waitForTimeout(100);
   check('console: published after you confirm', /DONE: https:\/\/steamcommunity\.com\/sharedfiles\/filedetails\/\?id=3850000001/.test(await panel2.text('pre')), await panel2.text('pre'));
+  await page2.evaluate(() => { fake.sent = []; });
+  await panel2.choose(['2.gif']); await panel2.click('button.go');
+  for (let i = 0; i < 100; i++) { if (await panel2.text('textarea.command').then(() => true, () => false)) break; await page2.waitForTimeout(100); }
+  await panel2.click('button.confirm + button'); // the command's own Cancel
+  for (let i = 0; i < 100 && !/Cancelled while sending|FAILED/.test(await panel2.text('pre')); i++) await page2.waitForTimeout(100);
+  const consoleLog = await panel2.text('pre');
+  await page2.waitForTimeout(300);
+  check('console: the command\'s Cancel cancels like the panel\'s (not a failure), and Steam is told the upload was abandoned',
+    /Cancelled while sending 2\.gif\./.test(consoleLog) && !/FAILED: 2\.gif/.test(consoleLog) && (await page2.evaluate(() => fake.sent.filter(s => s === 'Cloud.CommitHTTPUpload#1').length)) === 1 && !(await page2.evaluate(() => fake.sent.includes(7311))), consoleLog.slice(-200));
+
+  // The console artwork snippet, on a page where the extension's own artwork.js does not run.
+  const snippetPage = await context.newPage();
+  await snippetPage.route('https://steamcommunity.com/snippet-test', route => route.fulfill({ status: 200, contentType: 'text/html', body:
+    '<!doctype html><form id="f"><input type="file" id="file" name="file"><input type="hidden" id="image_width" name="image_width" value="0"><input type="hidden" id="image_height" name="image_height" value="0"></form>' +
+    '<script>file.onchange = () => file.files[0].arrayBuffer().then(b => (window.seen ||= []).push(new Uint8Array(b).at(-1)));</script>' }));
+  await snippetPage.goto('https://steamcommunity.com/snippet-test');
+  await snippetPage.locator('#file').setInputFiles(tmp('files', '1.gif'));
+  const snippetSays = await snippetPage.evaluate(fs.readFileSync(path.join(ROOT, 'console', 'artwork.js'), 'utf8'));
+  await snippetPage.waitForTimeout(200);
+  const snippetState = await snippetPage.evaluate(async () => ({ size: [document.querySelector('[name=image_width]').value, document.querySelector('[name=image_height]').value], last: new Uint8Array(await document.getElementById('file').files[0].arrayBuffer()).at(-1), seen: window.seen }));
+  check('console artwork snippet: sets 1000 by 1 and changes the GIF\'s last byte to 21, and the page is told', /last byte of the file was changed to 21/.test(snippetSays) && snippetState.size.join() === '1000,1' && snippetState.last === 0x21 && snippetState.seen.includes(0x21) && fs.readFileSync(tmp('files', '1.gif')).at(-1) === 0x3b, JSON.stringify([snippetSays, snippetState]));
+  await snippetPage.close();
 
   await context.close();
 
@@ -481,6 +619,20 @@ function installFakeSteam() {
   await freshUi.locator('button', { hasText: 'Upload' }).click(); await freshPage.waitForTimeout(800);
   await freshUi.locator('button', { hasText: 'Upload' }).click(); await freshPage.waitForTimeout(800);
   check('Upload first opens Chrome\'s permission prompt and sends nothing while it is open, even if clicked again', await freshPage.evaluate(() => window.requests) === 0 && !/DONE|FAILED|needs Chrome's permission/.test(await freshUi.locator('pre').textContent()));
+
+  // ---------- the toolbar button (bg.js): reuses the uploader tab ----------
+  const freshWorker = fresh.serviceWorkers()[0] || await fresh.waitForEvent('serviceworker', { timeout: 15000 });
+  const uploaderTabs = () => fresh.pages().filter(p => p.url().includes('/chat/?swu'));
+  const panelIn = p => p.frames().find(f => f.url().startsWith('chrome-extension://') && f.url().endsWith('/panel.html'));
+  await freshWorker.evaluate(() => openUploader()); await freshPage.waitForTimeout(1500); // time for a wrong second tab to show up
+  check('toolbar button with the uploader open: no second tab, the panel stays as it is', uploaderTabs().length === 1 && !!panelIn(freshPage));
+  await freshUi.locator('header button').click(); await waitFor(async () => !panelIn(freshPage));
+  await freshWorker.evaluate(() => openUploader());
+  const reopened = await waitFor(async () => { const f = panelIn(freshPage); return f && await f.locator('button', { hasText: 'Upload' }).count() > 0; });
+  check('toolbar button after the panel was closed: the same tab is reloaded with the panel', uploaderTabs().length === 1 && !!reopened);
+  await freshPage.close();
+  await freshWorker.evaluate(() => openUploader());
+  check('toolbar button with no uploader tab: a new one is opened', !!(await waitFor(async () => uploaderTabs().length === 1)));
   await fresh.close(); storage.close();
   console.log(results.filter(Boolean).length + '/' + results.length + ' checks passed');
   process.exitCode = results.every(Boolean) ? 0 : 1;

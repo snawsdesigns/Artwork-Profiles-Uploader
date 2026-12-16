@@ -104,7 +104,7 @@
   // ===== Talking to Steam over the connection Steam Chat already has =====
   // A frame is: 4 bytes message code (top bit set = protobuf), 4 bytes header length, header, body.
   const CLOUD_APP = 767;     // the app under which Steam keeps the uploaded image
-  // Where the image is published: the app it is filed under and the kind of item (EWorkshopFileType: 0 = Workshop item, 5 = screenshot, 9 = guide).
+  // Where the image is published: the app it is filed under and the kind of item (EWorkshopFileType: 0 = Workshop item, 4 = video, 5 = screenshot, 9 = guide).
   const DESTINATIONS = { workshop: { consumer_app_id: 480, file_type: 0 }, screenshot: { consumer_app_id: 767, file_type: 5 }, guide: { consumer_app_id: 480, file_type: 9 }, video: { consumer_app_id: 480, file_type: 4 } };
   const REPLY_TIMEOUT_MS = 45000;
 
@@ -125,40 +125,71 @@
     return out;
   }
 
-  // Looks inside one incoming frame for the reply to our job. Anything else is ignored and not kept.
-  async function findReply(frame, jobId, depth = 0) {
-    if (depth > 4 || frame.length < 8) return null;
+  // Looks inside one incoming frame for replies to jobs that are waiting, and adds them to `found`.
+  // Anything else is ignored and not kept.
+  async function findReplies(frame, found, depth = 0) {
+    if (depth > 4 || frame.length < 8) return;
     const code = readU32(frame, 0) & ~PROTO_FLAG, headerEnd = 8 + readU32(frame, 4);
-    if (headerEnd > frame.length) return null;
+    if (headerEnd > frame.length) return;
     if (code === EMSG.Multi) { // several frames packed into one, optionally gzipped
       const multi = pbDecode(Multi, frame.subarray(headerEnd));
-      if (!multi.message_body) return null;
+      if (!multi.message_body) return;
       const packed = multi.size_unzipped ? await gunzip(multi.message_body) : multi.message_body;
       for (let at = 0; at + 4 <= packed.length;) {
         const size = readU32(packed, at); at += 4;
         if (size > packed.length - at) break;
         if (size === 0) continue;
-        const found = await findReply(packed.subarray(at, at + size), jobId, depth + 1).catch(() => null); // a damaged neighbour must not hide ours
-        if (found) return found;
+        await findReplies(packed.subarray(at, at + size), found, depth + 1).catch(() => {}); // a damaged neighbour must not hide ours
         at += size;
       }
-      return null;
+      return;
     }
     const header = pbDecode(Header, frame.subarray(8, headerEnd));
-    if (header.jobid_target !== jobId) return null;
-    return { code, eresult: header.eresult ?? 0, body: frame.subarray(headerEnd) };
+    if (waiting.has(header.jobid_target)) found.push({ jobId: header.jobid_target, code, eresult: header.eresult ?? 0, body: frame.subarray(headerEnd) });
   }
 
-  // Sends one request and waits for its reply. The listener exists only while the request is pending.
+  // Requests waiting for a reply, by job id. One listener serves them all, so each incoming frame is read once
+  // however many requests wait; it is on the connection only while something waits.
+  const waiting = new Map();
+  let listening = null; // the connection the listener is on
+  const onFrame = async event => {
+    // Only real frames from the connection count: an event made up by a script on the page (dispatchEvent) is not trusted.
+    if (!event.isTrusted) return;
+    try {
+      const data = event.data instanceof Blob ? await event.data.arrayBuffer() : event.data;
+      if (!(data instanceof ArrayBuffer)) return;
+      const found = [];
+      await findReplies(new Uint8Array(data), found);
+      for (const reply of found) waiting.get(reply.jobId)?.finish(true, reply);
+    } catch { /* not a frame we can read: not ours */ }
+  };
+  // A close only ends the waiting, so it is accepted from anyone: the worst a fake one can do is stop an upload.
+  const onClose = () => { for (const job of [...waiting.values()]) job.finish(false, new Error('the Steam connection closed')); };
+  const unlisten = () => {
+    if (!listening) return;
+    listening.removeEventListener('message', onFrame); listening.removeEventListener('close', onClose); listening = null;
+  };
+  const listen = socket => {
+    if (listening === socket) return;
+    // Steam opened a new connection: what waits on the old one will not be answered here.
+    if (listening) onClose();
+    socket.addEventListener('message', onFrame); socket.addEventListener('close', onClose); listening = socket;
+  };
+
+  // Sends one request and waits for its reply.
   // Errors from before a request leaves for Steam carry notSent, so the panel knows Steam never saw it.
   const notSent = message => Object.assign(new Error(message), { notSent: true });
+  const CHANGED = 'Steam changed its page; this extension needs an update';
   function request(code, schema, message, method) {
     const cm = window.g_FriendsUIApp?.m_CMInterface;
-    if (cm && (typeof cm.BIsConnected !== 'function' || !('m_bLoggedOn' in cm))) return Promise.reject(notSent('Steam changed its page; this extension needs an update'));
+    if (cm && (typeof cm.BIsConnected !== 'function' || !('m_bLoggedOn' in cm))) return Promise.reject(notSent(CHANGED));
     if (!cm || !cm.BIsConnected() || !cm.m_bLoggedOn) return Promise.reject(notSent('Steam Chat is not connected yet (wait for the friends list)'));
     // If Steam renames the parts of its page this relies on, say so instead of waiting forever.
-    if (typeof cm.m_steamid?.ConvertTo64BitString !== 'function' || !Number.isInteger(cm.m_Session?.m_nSessionID) || !('m_Socket' in cm)) return Promise.reject(notSent('Steam changed its page; this extension needs an update'));
+    if (typeof cm.m_steamid?.ConvertTo64BitString !== 'function' || !Number.isInteger(cm.m_Session?.m_nSessionID) || !('m_Socket' in cm)) return Promise.reject(notSent(CHANGED));
     const socket = cm.m_Socket;
+    // Steam's connection is a real WebSocket. Anything else in its place (put there by a script on the page, or by a
+    // change on Steam's side) is not talked to.
+    if (socket && !(socket instanceof WebSocket)) return Promise.reject(notSent(CHANGED));
     if (!socket || socket.readyState !== 1) return Promise.reject(notSent('the Steam connection is closed'));
     const jobId = (crypto.getRandomValues(new BigUint64Array(1))[0] >> 1n).toString();
     const header = pbEncode(Header, {
@@ -170,19 +201,16 @@
     view.setUint32(0, (code | PROTO_FLAG) >>> 0, true); view.setUint32(4, header.length, true);
     frame.set(header, 8); frame.set(body, 8 + header.length);
     return new Promise((resolve, reject) => {
-      const finish = (fn, value) => { clearTimeout(timer); socket.removeEventListener('message', onFrame); socket.removeEventListener('close', onClose); fn(value); };
-      const onClose = () => finish(reject, new Error('the Steam connection closed'));
-      const onFrame = async event => {
-        try {
-          const data = event.data instanceof Blob ? await event.data.arrayBuffer() : event.data;
-          if (!(data instanceof ArrayBuffer)) return;
-          const reply = await findReply(new Uint8Array(data), jobId);
-          if (reply) finish(resolve, reply);
-        } catch { /* not a frame we can read: not ours */ }
+      const finish = (ok, value) => {
+        if (!waiting.has(jobId)) return; // already answered
+        clearTimeout(timer); waiting.delete(jobId);
+        if (waiting.size === 0) unlisten();
+        (ok ? resolve : reject)(value);
       };
-      const timer = setTimeout(() => finish(reject, new Error('Steam did not answer in 45 seconds')), REPLY_TIMEOUT_MS);
-      socket.addEventListener('message', onFrame); socket.addEventListener('close', onClose);
-      try { socket.send(frame); } catch (error) { finish(reject, notSent(String(error && error.message))); }
+      const timer = setTimeout(() => finish(false, new Error('Steam did not answer in 45 seconds')), REPLY_TIMEOUT_MS);
+      listen(socket);
+      waiting.set(jobId, { finish });
+      try { socket.send(frame); } catch (error) { finish(false, notSent(String(error && error.message))); }
     });
   }
   const callService = (method, schema, message) => request(EMSG.ServiceMethodCallFromClient, schema, message, method);

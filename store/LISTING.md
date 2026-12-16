@@ -26,7 +26,7 @@ Publish long GIF, PNG and JPG art to your Steam profile showcases in a few click
 • If a batch stops, fix or remove the file and continue where it stopped
 
 ★ Long Artwork showcase
-The "Artwork Showcase Upload" button opens Steam's own artwork upload page. The extension turns on long artwork mode there by itself: choose the file, give it a name and press Save as usual.
+The "Artwork Showcase Upload" button opens Steam's own artwork upload page. The extension turns on long artwork mode there by itself: choose the file, give it a name (or press "Use invisible title") and press Save as usual.
 
 ★ How to use
 1. Log in to Steam in Chrome.
